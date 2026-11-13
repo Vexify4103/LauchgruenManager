@@ -102,7 +102,7 @@ const createTeamCommand: BotCommand = {
 							{
 								id: role.id,
 								type: OverwriteType.Role,
-								allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
+								allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.PinMessages],
 							},
 						]
 					: []),
