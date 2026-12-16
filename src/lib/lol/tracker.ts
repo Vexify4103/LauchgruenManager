@@ -20,13 +20,15 @@ import { QUEUE_FLEX, QUEUE_SOLO, TIER_ORDER, getActiveGame, getLeagueEntries, ge
 import { loadStorage } from '../storage.js';
 import { listVerifiedAccounts, type VerifiedRiotAccount } from '../verifiedAccounts.js';
 import { isOptedOut, listOptedOutIds, purgeTrackingData } from './optout.js';
+import { trackerPuuid } from './puuidMap.js';
 import { buildInfoPanelEmbeds, buildLpFeedEmbed, matchStatsButton, type PanelGroup, type PanelMember } from './embeds.js';
 import { getMatchCached, participantOf } from './matches.js';
 import {
 	getTrackedPlayers,
 	getTrackerSettings,
 	recordLpChange,
-	removeTrackedPlayersExcept,
+	removeTrackedPlayersNotIn,
+	removeTrackedPlayersOfMemberExcept,
 	saveTrackedPlayer,
 	updateTrackerSettings,
 	type LpChange,
@@ -60,7 +62,7 @@ const MAX_MATCH_WAIT_CYCLES = 5;
 
 let timer: NodeJS.Timeout | null = null;
 let running = false;
-let lastCycle: { startedAt: number; durationMs: number; checked: number; posted: number; errors: number } | null = null;
+let lastCycle: { startedAt: number; durationMs: number; checked: number; posted: number; errors: number; unresolved: number } | null = null;
 let authErrorLogged = false;
 
 export function isTrackerRunning(): boolean {
@@ -326,6 +328,7 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 	let checked = 0;
 	let posted = 0;
 	let errors = 0;
+	let unresolved = 0;
 	try {
 		const settings = await getTrackerSettings();
 		if (!settings.feedChannelId && !settings.infoChannelId && !settings.rankRolesEnabled) return;
@@ -335,16 +338,24 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 		if (!linked.length) return; // never wipe tracking state on an empty or failed read
 		const optedOut = await listOptedOutIds();
 		const accounts = linked.filter((a) => !optedOut.has(a.discordId));
-		await removeTrackedPlayersExcept(accounts.map((a) => a.puuid));
+		await removeTrackedPlayersNotIn(accounts.map((a) => a.discordId));
 		await purgeTrackingData([...optedOut]); // also catches opt-outs made on the website
 		const previous = new Map((await getTrackedPlayers()).map((p) => [p._id, p]));
 
-		for (const account of accounts) {
+		for (const linkedAccount of accounts) {
 			try {
 				// Re-check: an opt-out may land while this cycle runs.
-				if (await isOptedOut(account.discordId)) continue;
-				const result = await checkAccount(client, data, settings, account, previous.get(account.puuid));
-				if (await isOptedOut(account.discordId)) continue;
+				if (await isOptedOut(linkedAccount.discordId)) continue;
+				// The website's PUUID only works with the website's key; use the tracker key's own.
+				const puuid = await trackerPuuid(linkedAccount);
+				await removeTrackedPlayersOfMemberExcept(linkedAccount.discordId, puuid);
+				if (!puuid) {
+					unresolved++;
+					continue;
+				}
+				const account = { ...linkedAccount, puuid };
+				const result = await checkAccount(client, data, settings, account, previous.get(puuid));
+				if (await isOptedOut(linkedAccount.discordId)) continue;
 				await saveTrackedPlayer(result.player);
 				checked++;
 				posted += result.posted;
@@ -355,7 +366,7 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 					authErrorLogged = true;
 					return;
 				}
-				console.warn(`[tracker] ${account.riotId}:`, error instanceof Error ? error.message : error);
+				console.warn(`[tracker] ${linkedAccount.riotId}:`, error instanceof Error ? error.message : error);
 			}
 		}
 		authErrorLogged = false;
@@ -366,8 +377,9 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 		console.error('[tracker] cycle failed:', error);
 	} finally {
 		running = false;
-		lastCycle = { startedAt, durationMs: Date.now() - startedAt, checked, posted, errors };
-		if (checked) console.log(`[tracker] cycle: ${checked} accounts, ${posted} posts, ${errors} errors, ${Math.round(lastCycle.durationMs / 1000)}s`);
+		lastCycle = { startedAt, durationMs: Date.now() - startedAt, checked, posted, errors, unresolved };
+		if (checked || unresolved)
+			console.log(`[tracker] cycle: ${checked} accounts, ${unresolved} Riot IDs not found, ${posted} posts, ${errors} errors, ${Math.round(lastCycle.durationMs / 1000)}s`);
 	}
 }
 

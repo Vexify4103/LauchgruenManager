@@ -83,9 +83,15 @@ export async function saveTrackedPlayer(player: TrackedPlayer): Promise<void> {
 	await (await players()).replaceOne({ _id: player._id }, player, { upsert: true });
 }
 
-export async function removeTrackedPlayersExcept(puuids: string[]): Promise<number> {
-	const res = await (await players()).deleteMany({ _id: { $nin: puuids } });
+/** Removes tracked players whose Discord member is no longer linked (or opted out). */
+export async function removeTrackedPlayersNotIn(discordIds: string[]): Promise<number> {
+	const res = await (await players()).deleteMany({ discordId: { $nin: discordIds } });
 	return res.deletedCount;
+}
+
+/** Removes a member's tracked docs under any other PUUID (tracker key changed or account unresolvable). */
+export async function removeTrackedPlayersOfMemberExcept(discordId: string, keepPuuid: string | null): Promise<void> {
+	await (await players()).deleteMany(keepPuuid ? { discordId, _id: { $ne: keepPuuid } } : { discordId });
 }
 
 export async function recordLpChange(puuid: string, discordId: string, change: LpChange): Promise<void> {

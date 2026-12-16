@@ -8,6 +8,7 @@ import { getVerifiedAccountByDiscordId } from '../verifiedAccounts.js';
 import { parseRiotId } from '../riot.js';
 import { getAccountByRiotId } from '../riotTracker.js';
 import { isOptedOut } from './optout.js';
+import { trackerPuuid } from './puuidMap.js';
 
 export type ResolvedPlayer = { puuid: string; riotId: string; discordId: string | null };
 
@@ -30,5 +31,9 @@ export async function resolvePlayer(opts: { riotId: string | null; discordId: st
 	if (!verified) {
 		throw new PlayerNotFoundError(discordId === opts.callerId ? `You have no linked Riot account. ${LINK_HINT}` : `<@${discordId}> has no linked Riot account.`);
 	}
-	return { puuid: verified.puuid, riotId: verified.riotId, discordId };
+	const puuid = await trackerPuuid(verified, 'high');
+	if (!puuid) {
+		throw new PlayerNotFoundError(`The linked Riot ID \`${verified.riotId}\` no longer exists (renamed?). Re-verify on https://lauchgruen.de/me.`);
+	}
+	return { puuid, riotId: verified.riotId, discordId };
 }

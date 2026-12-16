@@ -76,7 +76,7 @@ Every Riot account linked on the website (`verified_riot_accounts`) is tracked. 
 
 **Emojis.** Champion, item, spell, rune, rank and position icons are application emojis. `pnpm emojis:upload` downloads them from Data Dragon / CommunityDragon into `data/emojis/` (128x128 PNG) and uploads the missing ones with the bot token. Run it after every patch, then `/tracker reloademojis`.
 
-**Riot rate limit.** The tracker uses `RIOT_API_KEY_TRACKER` (falls back to `RIOT_API_KEY`) behind a limiter for personal-key limits (20/s, 100/2 min). Each cycle costs 1 call per account (+1 while the infopanel is on, +2 per new ranked game), so ~100 accounts take ~2-5 minutes per cycle. Use a separate key so the tournament autoscan keeps its own budget.
+**Riot rate limit.** The tracker uses `RIOT_API_KEY_TRACKER` (falls back to `RIOT_API_KEY`) behind a limiter for personal-key limits (20/s, 100/2 min). Each cycle costs 1 call per account (+1 while the infopanel is on, +2 per new ranked game), so ~100 accounts take ~2-5 minutes per cycle. Use a separate key so the tournament autoscan keeps its own budget. Riot encrypts PUUIDs per app, so the tracker looks each linked account up again by Riot ID with its own key once (cached in `lol_puuid_map`); players who renamed their Riot ID are skipped until they re-verify on the website.
 
 ### Logs
 

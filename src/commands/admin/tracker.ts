@@ -120,7 +120,7 @@ const trackerCommand: BotCommand = {
 						'success',
 						'Tracker cycle done',
 						s
-							? `${s.checked} accounts checked, ${s.posted} LP posts, ${s.errors} errors, ${Math.round(s.durationMs / 1000)}s.`
+							? `${s.checked} accounts checked, ${s.unresolved} Riot IDs not found, ${s.posted} LP posts, ${s.errors} errors, ${Math.round(s.durationMs / 1000)}s.`
 							: 'Nothing to do (no channel and no rank roles set).'
 					),
 				],
@@ -155,7 +155,7 @@ const trackerCommand: BotCommand = {
 					{
 						name: 'Last cycle',
 						value: last
-							? `<t:${Math.round(last.startedAt / 1000)}:R> · ${last.checked} checked · ${last.posted} posts · ${last.errors} errors · ${Math.round(last.durationMs / 1000)}s${status.running ? ' · running now' : ''}`
+							? `<t:${Math.round(last.startedAt / 1000)}:R> · ${last.checked} checked · ${last.unresolved} not found · ${last.posted} posts · ${last.errors} errors · ${Math.round(last.durationMs / 1000)}s${status.running ? ' · running now' : ''}`
 							: status.running
 								? 'running now'
 								: 'none yet',
