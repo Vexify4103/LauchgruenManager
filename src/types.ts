@@ -162,6 +162,26 @@ export type RiotMatchParticipant = {
 	riotIdGameName?: string;
 	riotIdTagline?: string;
 	summonerName?: string;
+	// Extra fields used by the LoL tracker embeds
+	championId?: number;
+	teamPosition?: string;
+	individualPosition?: string;
+	item0?: number;
+	item1?: number;
+	item2?: number;
+	item3?: number;
+	item4?: number;
+	item5?: number;
+	item6?: number;
+	summoner1Id?: number;
+	summoner2Id?: number;
+	perks?: {
+		styles: { style: number; selections: { perk: number }[] }[];
+		statPerks?: { offense: number; flex: number; defense: number };
+	};
+	wardsPlaced?: number;
+	gameEndedInEarlySurrender?: boolean;
+	challenges?: { killParticipation?: number; kda?: number };
 };
 
 export type RiotMatch = {
@@ -174,5 +194,8 @@ export type RiotMatch = {
 		gameDuration: number;
 		participants: RiotMatchParticipant[];
 		queueId: number;
+		gameEndTimestamp?: number;
+		gameVersion?: string;
+		teams?: { teamId: number; win: boolean; bans: { championId: number }[]; objectives?: Record<string, { kills: number }> }[];
 	};
 };

@@ -1,0 +1,397 @@
+/**
+ * Background LoL tracker. Every cycle it checks each Riot account linked on
+ * the website (verified_riot_accounts) once:
+ *
+ *   - league entries (1 call): more ranked games than last time -> post an LP
+ *     feed embed for the newest match of that queue (2 more calls)
+ *   - active game (1 call, only while the infopanel is set up)
+ *
+ * Then it refreshes the infopanel messages and the rank roles. A cycle takes
+ * about as long as the Riot limiter allows; the next one starts
+ * TRACKER_INTERVAL_SEC after the previous one started, or right after it ends
+ * if it ran longer.
+ */
+import { type Client, type Guild, type GuildTextBasedChannel, type Message } from 'discord.js';
+import { config } from '../../config.js';
+import { getStaticData, type StaticData } from '../ddragon.js';
+import { logInfo } from '../logger.js';
+import { RiotApiError } from '../riot.js';
+import { QUEUE_FLEX, QUEUE_SOLO, TIER_ORDER, getActiveGame, getLeagueEntries, getMatchIds, rankScore, tierLabel, type LeagueEntry } from '../riotTracker.js';
+import { loadStorage } from '../storage.js';
+import { listVerifiedAccounts, type VerifiedRiotAccount } from '../verifiedAccounts.js';
+import { isOptedOut, listOptedOutIds, purgeTrackingData } from './optout.js';
+import { buildInfoPanelEmbeds, buildLpFeedEmbed, matchStatsButton, type PanelGroup, type PanelMember } from './embeds.js';
+import { getMatchCached, participantOf } from './matches.js';
+import {
+	getTrackedPlayers,
+	getTrackerSettings,
+	recordLpChange,
+	removeTrackedPlayersExcept,
+	saveTrackedPlayer,
+	updateTrackerSettings,
+	type LpChange,
+	type StoredEntry,
+	type TrackedPlayer,
+	type TrackerSettings,
+} from './store.js';
+
+const QUEUES: { queueType: string; queueId: number }[] = [
+	{ queueType: 'RANKED_SOLO_5x5', queueId: QUEUE_SOLO },
+	{ queueType: 'RANKED_FLEX_SR', queueId: QUEUE_FLEX },
+];
+
+const TIER_COLORS: Record<string, number> = {
+	IRON: 0x5e5250,
+	BRONZE: 0x8c513a,
+	SILVER: 0x80989d,
+	GOLD: 0xcd8837,
+	PLATINUM: 0x4e9996,
+	EMERALD: 0x2a9d5c,
+	DIAMOND: 0x576bce,
+	MASTER: 0x9d48e0,
+	GRANDMASTER: 0xcd4545,
+	CHALLENGER: 0xf4c874,
+};
+
+/** A match may end up to this long before the previous check and still count (league-v4 lags too). */
+const MATCH_END_SLACK_MS = 10 * 60 * 1000;
+/** Cycles to wait for match-v5 to list a game before recording the LP change without it. */
+const MAX_MATCH_WAIT_CYCLES = 5;
+
+let timer: NodeJS.Timeout | null = null;
+let running = false;
+let lastCycle: { startedAt: number; durationMs: number; checked: number; posted: number; errors: number } | null = null;
+let authErrorLogged = false;
+
+export function isTrackerRunning(): boolean {
+	return running;
+}
+
+export function getTrackerStatus() {
+	return { running, scheduled: Boolean(timer), lastCycle };
+}
+
+function toStored(e: LeagueEntry): StoredEntry {
+	return { tier: e.tier, rank: e.rank, leaguePoints: e.leaguePoints, wins: e.wins, losses: e.losses };
+}
+
+async function textChannel(client: Client, id: string | null): Promise<GuildTextBasedChannel | null> {
+	if (!id) return null;
+	const ch = await client.channels.fetch(id).catch(() => null);
+	return ch && ch.isTextBased() && !ch.isDMBased() ? (ch as GuildTextBasedChannel) : null;
+}
+
+// ─── Per-account check ──────────────────────────────────────────────────────
+
+async function checkAccount(
+	client: Client,
+	data: StaticData,
+	settings: TrackerSettings,
+	account: VerifiedRiotAccount,
+	previous: TrackedPlayer | undefined
+): Promise<{ player: TrackedPlayer; posted: number }> {
+	const player: TrackedPlayer = previous
+		? { ...previous, discordId: account.discordId }
+		: {
+				_id: account.puuid,
+				discordId: account.discordId,
+				riotId: account.riotId,
+				entries: {},
+				entriesLoaded: false,
+				lastChange: null,
+				inGame: null,
+				postedMatchIds: [],
+				updatedAt: new Date().toISOString(),
+			};
+
+	const entries = await getLeagueEntries(account.puuid);
+	const changes: LpChange[] = [];
+	const nextEntries: Record<string, StoredEntry> = { ...player.entries };
+
+	for (const { queueType } of QUEUES) {
+		const now = entries.find((e) => e.queueType === queueType);
+		if (!now) continue; // unranked or decayed out: keep the old entry
+		const before = player.entries[queueType] ?? null;
+		nextEntries[queueType] = toStored(now);
+		if (!player.entriesLoaded) continue; // first sight: remember, don't post
+
+		const gamesBefore = before ? before.wins + before.losses : 0;
+		const gamesNow = now.wins + now.losses;
+		if (gamesNow <= gamesBefore) continue; // season reset or nothing new
+
+		changes.push({
+			queueType,
+			delta: before?.tier ? rankScore(now) - rankScore(before) : null,
+			games: gamesNow - gamesBefore,
+			from: before,
+			to: toStored(now),
+			at: new Date().toISOString(),
+			matchId: null,
+		});
+	}
+	player.entriesLoaded = true;
+
+	if (settings.infoChannelId) {
+		const game = await getActiveGame(account.puuid);
+		const me = game?.participants.find((p) => p.puuid === account.puuid);
+		player.inGame = game && me ? { gameId: game.gameId, queueId: game.gameQueueConfigId, championId: me.championId, startedAt: game.gameStartTime || Date.now() } : null;
+	} else {
+		player.inGame = null; // only checked while the infopanel is on
+	}
+
+	// League-v4 often shows the new LP a few minutes before match-v5 lists the
+	// game. Only accept a match that ended after the previous check and was not
+	// handled yet; otherwise keep the old entry so the next cycle retries.
+	const previousCheck = previous ? Date.parse(previous.updatedAt) : Date.now();
+	const pending = { ...(player.pendingAttempts ?? {}) };
+	let posted = 0;
+	for (const change of changes) {
+		const queueId = QUEUES.find((q) => q.queueType === change.queueType)!.queueId;
+		const [matchId] = await getMatchIds(account.puuid, { queue: queueId, count: 1 });
+		let match = matchId && !player.postedMatchIds.includes(matchId) ? await getMatchCached(matchId, 'low') : null;
+		const ended = match ? (match.info.gameEndTimestamp ?? match.info.gameCreation + match.info.gameDuration * 1000) : 0;
+		if (match && ended < previousCheck - MATCH_END_SLACK_MS) match = null;
+		const me = match ? participantOf(match, account.puuid) : undefined;
+
+		if (!match || !me) {
+			const attempts = (pending[change.queueType] ?? 0) + 1;
+			if (attempts < MAX_MATCH_WAIT_CYCLES) {
+				pending[change.queueType] = attempts;
+				if (change.from) nextEntries[change.queueType] = change.from;
+				else delete nextEntries[change.queueType];
+				continue;
+			}
+			// Gave up waiting: keep the new rank, record the change without a match.
+			delete pending[change.queueType];
+			player.lastChange = change;
+			await recordLpChange(account.puuid, account.discordId, change);
+			continue;
+		}
+
+		delete pending[change.queueType];
+		change.matchId = match.metadata.matchId;
+		player.lastChange = change;
+		player.postedMatchIds = [change.matchId, ...player.postedMatchIds].slice(0, 20);
+
+		const channel = await textChannel(client, settings.feedChannelId);
+		if (channel) {
+			try {
+				const member = await channel.guild.members.fetch(account.discordId).catch(() => null);
+				const embed = buildLpFeedEmbed({
+					data,
+					match,
+					player: me,
+					change,
+					displayName: member?.displayName ?? account.gameName,
+					avatarUrl: member?.displayAvatarURL(),
+				});
+				await channel.send({ embeds: [embed], components: [matchStatsButton(change.matchId, match.info.participants.indexOf(me))] });
+				posted++;
+			} catch (error) {
+				console.warn(`[tracker] LP feed post for ${account.riotId} failed:`, error instanceof Error ? error.message : error);
+			}
+		}
+		await recordLpChange(account.puuid, account.discordId, change);
+	}
+	player.entries = nextEntries;
+	player.pendingAttempts = pending;
+
+	player.riotId = account.riotId;
+	player.updatedAt = new Date().toISOString();
+	return { player, posted };
+}
+
+// ─── Infopanel ──────────────────────────────────────────────────────────────
+
+export async function refreshInfoPanel(client: Client, settings?: TrackerSettings): Promise<void> {
+	settings ??= await getTrackerSettings();
+	const channel = await textChannel(client, settings.infoChannelId);
+	if (!channel) return;
+	const data = await getStaticData();
+	const [allTracked, storage, optedOut] = await Promise.all([getTrackedPlayers(), loadStorage(), listOptedOutIds()]);
+	const tracked = allTracked.filter((p) => !optedOut.has(p.discordId));
+
+	const toMember = (p: TrackedPlayer): PanelMember => ({
+		discordId: p.discordId,
+		riotId: p.riotId,
+		solo: p.entries['RANKED_SOLO_5x5'] ?? null,
+		flex: p.entries['RANKED_FLEX_SR'] ?? null,
+		lastChange: p.lastChange,
+		inGame: p.inGame,
+	});
+	const score = (m: PanelMember) => {
+		const e = m.solo ?? m.flex;
+		return e ? rankScore(e) : -1;
+	};
+	const byScore = (a: PanelMember, b: PanelMember) => Number(Boolean(b.inGame)) - Number(Boolean(a.inGame)) || score(b) - score(a);
+
+	const groups: PanelGroup[] = [];
+	const placed = new Set<string>();
+	for (const team of Object.values(storage.teams).sort((a, b) => a.name.localeCompare(b.name))) {
+		const ids = new Set(team.players.map((pl) => pl.discordId).filter(Boolean));
+		const members = tracked.filter((p) => ids.has(p.discordId) && !placed.has(p._id)).map(toMember);
+		members.forEach((m) => placed.add(tracked.find((p) => p.discordId === m.discordId)!._id));
+		if (members.length) groups.push({ name: team.name, members: members.sort(byScore) });
+	}
+	const rest = tracked.filter((p) => !placed.has(p._id)).map(toMember);
+	if (rest.length) groups.push({ name: groups.length ? 'No Team' : 'Members', members: rest.sort(byScore) });
+
+	const embeds = buildInfoPanelEmbeds(data, groups, {
+		refreshedEveryMin: Math.max(1, Math.round(Math.max(config.trackerIntervalSec * 1000, lastCycle?.durationMs ?? 0) / 60000)),
+		inGameCount: tracked.filter((p) => p.inGame).length,
+	});
+
+	const ids = [...settings.infoMessageIds];
+	const keep: string[] = [];
+	for (let i = 0; i < embeds.length; i++) {
+		let msg: Message | null = ids[i] ? await channel.messages.fetch(ids[i]).catch(() => null) : null;
+		if (msg) await msg.edit({ embeds: [embeds[i]] });
+		else msg = await channel.send({ embeds: [embeds[i]] });
+		keep.push(msg.id);
+	}
+	for (const extra of ids.slice(embeds.length)) {
+		await channel.messages.delete(extra).catch(() => null);
+	}
+	if (keep.join() !== ids.join()) await updateTrackerSettings({ infoMessageIds: keep });
+}
+
+// ─── Rank roles ─────────────────────────────────────────────────────────────
+
+export async function ensureRankRoles(guild: Guild): Promise<Record<string, string>> {
+	const settings = await getTrackerSettings();
+	const ids = { ...settings.rankRoleIds };
+	await guild.roles.fetch();
+	for (const tier of TIER_ORDER) {
+		if (ids[tier] && guild.roles.cache.has(ids[tier])) continue;
+		// Always create our own role: adopting an existing "Gold" role by name would let the
+		// sync below strip it from members who got it some other way.
+		const role = await guild.roles.create({ name: tierLabel(tier), color: TIER_COLORS[tier], hoist: false, mentionable: false, reason: 'LauchManager rank roles' });
+		ids[tier] = role.id;
+	}
+	await updateTrackerSettings({ rankRoleIds: ids });
+	return ids;
+}
+
+export async function syncRankRoles(client: Client): Promise<{ added: number; removed: number }> {
+	const settings = await getTrackerSettings();
+	const guild = await client.guilds.fetch(config.guildId).catch(() => null);
+	if (!guild || !settings.rankRolesEnabled) return { added: 0, removed: 0 };
+	const roleIds = await ensureRankRoles(guild);
+	const allRoleIds = new Set(Object.values(roleIds));
+	const [tracked, optedOut] = await Promise.all([getTrackedPlayers(), listOptedOutIds()]);
+	// Fetch only linked members, opted-out members and current holders of our roles, not the whole guild.
+	const memberIds = new Set([...tracked.map((p) => p.discordId), ...optedOut]);
+	for (const roleId of allRoleIds) for (const id of guild.roles.cache.get(roleId)?.members.keys() ?? []) memberIds.add(id);
+	const ids = [...memberIds];
+	for (let i = 0; i < ids.length; i += 100) await guild.members.fetch({ user: ids.slice(i, i + 100) }).catch(() => null);
+
+	const desired = new Map<string, string | null>();
+	const bestByMember = new Map<string, StoredEntry | null>();
+	for (const p of tracked.filter((t) => !optedOut.has(t.discordId))) {
+		const best = [p.entries['RANKED_SOLO_5x5'], p.entries['RANKED_FLEX_SR']].filter((e): e is StoredEntry => Boolean(e?.tier)).sort((a, b) => rankScore(b) - rankScore(a))[0];
+		const current = bestByMember.get(p.discordId);
+		// One member normally has one linked account; if not, the higher rank wins.
+		if (current === undefined || (best && (!current || rankScore(best) > rankScore(current)))) bestByMember.set(p.discordId, best ?? null);
+	}
+	for (const [discordId, best] of bestByMember) desired.set(discordId, best ? roleIds[best.tier] : null);
+
+	let added = 0;
+	let removed = 0;
+	for (const id of ids) {
+		const member = guild.members.cache.get(id);
+		if (!member) continue;
+		const want = desired.get(member.id) ?? null;
+		const have = member.roles.cache.filter((r) => allRoleIds.has(r.id));
+		const toRemove = have.filter((r) => r.id !== want).map((r) => r.id);
+		const toAdd = want && !member.roles.cache.has(want) ? [want] : [];
+		if (!toRemove.length && !toAdd.length) continue;
+		try {
+			if (toRemove.length) await member.roles.remove(toRemove, 'LauchManager rank roles');
+			if (toAdd.length) await member.roles.add(toAdd, 'LauchManager rank roles');
+			added += toAdd.length;
+			removed += toRemove.length;
+		} catch (error) {
+			console.warn(`[tracker] rank role update for ${member.user.tag} failed:`, error instanceof Error ? error.message : error);
+		}
+	}
+	return { added, removed };
+}
+
+// ─── Cycle + scheduling ─────────────────────────────────────────────────────
+
+export async function runTrackerCycle(client: Client): Promise<void> {
+	if (running) return;
+	running = true;
+	const startedAt = Date.now();
+	let checked = 0;
+	let posted = 0;
+	let errors = 0;
+	try {
+		const settings = await getTrackerSettings();
+		if (!settings.feedChannelId && !settings.infoChannelId && !settings.rankRolesEnabled) return;
+
+		const data = await getStaticData();
+		const linked = (await listVerifiedAccounts()).filter((a) => a.puuid);
+		if (!linked.length) return; // never wipe tracking state on an empty or failed read
+		const optedOut = await listOptedOutIds();
+		const accounts = linked.filter((a) => !optedOut.has(a.discordId));
+		await removeTrackedPlayersExcept(accounts.map((a) => a.puuid));
+		await purgeTrackingData([...optedOut]); // also catches opt-outs made on the website
+		const previous = new Map((await getTrackedPlayers()).map((p) => [p._id, p]));
+
+		for (const account of accounts) {
+			try {
+				// Re-check: an opt-out may land while this cycle runs.
+				if (await isOptedOut(account.discordId)) continue;
+				const result = await checkAccount(client, data, settings, account, previous.get(account.puuid));
+				if (await isOptedOut(account.discordId)) continue;
+				await saveTrackedPlayer(result.player);
+				checked++;
+				posted += result.posted;
+			} catch (error) {
+				errors++;
+				if (error instanceof RiotApiError && (error.status === 401 || error.status === 403)) {
+					if (!authErrorLogged) logInfo(client, '⚠️ LoL tracker paused', 'The Riot API key for tracking is invalid or expired. Set RIOT_API_KEY_TRACKER.');
+					authErrorLogged = true;
+					return;
+				}
+				console.warn(`[tracker] ${account.riotId}:`, error instanceof Error ? error.message : error);
+			}
+		}
+		authErrorLogged = false;
+
+		if (settings.infoChannelId) await refreshInfoPanel(client).catch((e) => console.warn('[tracker] infopanel:', e));
+		if (settings.rankRolesEnabled) await syncRankRoles(client).catch((e) => console.warn('[tracker] rank roles:', e));
+	} catch (error) {
+		console.error('[tracker] cycle failed:', error);
+	} finally {
+		running = false;
+		lastCycle = { startedAt, durationMs: Date.now() - startedAt, checked, posted, errors };
+		if (checked) console.log(`[tracker] cycle: ${checked} accounts, ${posted} posts, ${errors} errors, ${Math.round(lastCycle.durationMs / 1000)}s`);
+	}
+}
+
+export function startTracker(client: Client): void {
+	if (timer) return;
+	const loop = async () => {
+		const started = Date.now();
+		await runTrackerCycle(client);
+		const wait = Math.max(config.trackerIntervalSec * 1000 - (Date.now() - started), 30_000);
+		timer = setTimeout(loop, wait);
+	};
+	timer = setTimeout(loop, 15_000);
+}
+
+/** Applies an opt-out right away instead of waiting for the next cycle. */
+export async function applyOptOut(client: Client, discordId: string): Promise<void> {
+	await purgeTrackingData([discordId]);
+	const settings = await getTrackerSettings();
+	const roleIds = Object.values(settings.rankRoleIds);
+	if (roleIds.length) {
+		const guild = await client.guilds.fetch(config.guildId).catch(() => null);
+		const member = await guild?.members.fetch(discordId).catch(() => null);
+		const held = roleIds.filter((id) => member?.roles.cache.has(id));
+		if (member && held.length) await member.roles.remove(held, 'LauchManager: LoL tracking turned off').catch(() => null);
+	}
+	if (settings.infoChannelId) await refreshInfoPanel(client, settings).catch((e) => console.warn('[tracker] infopanel:', e));
+}

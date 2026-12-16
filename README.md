@@ -59,6 +59,25 @@ All commands require `Manage Server` or `Administrator` permission.
 | ------------- | --------------------------------------------- | ---------------------------------------------------------------- |
 | `/startmatch` | `round` (req), `team_a` (req), `team_b` (req) | Posts a match embed; team captains click to get their lobby code |
 
+### LoL Tracking (website-linked accounts)
+
+Every Riot account linked on the website (`verified_riot_accounts`) is tracked. Public commands work for everyone; `/tracker` needs `Manage Server`.
+
+| Command | Options | Description |
+| ------- | ------- | ----------- |
+| `/tracker feed` | `channel` (opt) | Post-game LP messages (LP +/-, rank, champion, KDA, KP, CS, level, duration, item build). Empty = off |
+| `/tracker infopanel` | `channel` (opt) | Live panel: members grouped by tournament team, rank, last LP change, who is in game. Empty = off |
+| `/tracker rankroles` | `enabled` (req) | Creates Iron … Challenger roles and keeps each linked member on their highest rank |
+| `/tracker status` / `run` / `reloademojis` | — | Show state, run one cycle now, reload emojis after an upload |
+| `/tracking off` / `on` / `status` | — | Anyone: stop or resume tracking of their own account (also a switch on the website account page). Off deletes stored LP history, removes the rank role and blocks @mention lookups by others |
+| `/profile` | `member` / `riotid` (opt) | Ranks, top mastery champions, recent games, live game |
+| `/matchhistory` | `member` / `riotid` / `game` / `queue` / `matchid` (opt) | Both teams side by side: champions, spells, runes, KDA; buttons for items and damage |
+| `/teamanalysis` | `top` `jungle` `mid` `adc` `support` (Riot IDs), `games` | Champion pools, win rates, mastery and ban recommendations |
+
+**Emojis.** Champion, item, spell, rune, rank and position icons are application emojis. `pnpm emojis:upload` downloads them from Data Dragon / CommunityDragon into `data/emojis/` (128x128 PNG) and uploads the missing ones with the bot token. Run it after every patch, then `/tracker reloademojis`.
+
+**Riot rate limit.** The tracker uses `RIOT_API_KEY_TRACKER` (falls back to `RIOT_API_KEY`) behind a limiter for personal-key limits (20/s, 100/2 min). Each cycle costs 1 call per account (+1 while the infopanel is on, +2 per new ranked game), so ~100 accounts take ~2-5 minutes per cycle. Use a separate key so the tournament autoscan keeps its own budget.
+
 ### Logs
 
 Set `LOG_CHANNEL_ID` to a private admin channel. Every slash command execution (user, options, success/error) is posted there automatically. The bot also logs a startup message when it comes online.

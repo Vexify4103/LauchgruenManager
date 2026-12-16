@@ -1,6 +1,9 @@
 ﻿import { ActivityType, ChannelType, type VoiceChannel } from 'discord.js';
 import { config } from '../config.js';
 import { startAutoscan } from '../lib/autoscan.js';
+import { getStaticData } from '../lib/ddragon.js';
+import { loadApplicationEmojis } from '../lib/emojis.js';
+import { startTracker } from '../lib/lol/tracker.js';
 import { startStreamScheduleReminder } from '../lib/streamScheduleReminder.js';
 import { deployGuildCommands } from '../lib/deployCommands.js';
 import { logInfo } from '../lib/logger.js';
@@ -73,6 +76,14 @@ const clientReadyEvent: BotEvent<'clientReady'> = {
 			await recoverQueue(client);
 			startAutoscan(client);
 			startStreamScheduleReminder(client);
+
+			const emojiCount = await loadApplicationEmojis(client).catch((error) => {
+				console.warn('[startup] Could not load application emojis:', error);
+				return 0;
+			});
+			console.log(`[startup] ${emojiCount} application emojis loaded.`);
+			await getStaticData().catch((error) => console.warn('[startup] Data Dragon unavailable:', error));
+			startTracker(client);
 
 			logInfo(client, '🟢 Bot started', `Logged in as **${client.user?.tag ?? '?'}** · Autoscan: **${config.autoscanEnabled ? 'on' : 'off'}**`);
 

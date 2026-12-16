@@ -28,6 +28,13 @@ export const config = {
 	riotApiKey: getEnv('RIOT_API_KEY'),
 	riotPlatform: process.env.RIOT_PLATFORM ?? 'EUW1',
 	riotRegion: process.env.RIOT_REGION ?? 'europe',
+	/** Riot key for LoL tracking (LP feed, infopanel, profiles). Falls back to RIOT_API_KEY. */
+	riotTrackerKey: process.env.RIOT_API_KEY_TRACKER?.trim() || getEnv('RIOT_API_KEY'),
+	/** Tracker limiter: calls per 1 s and per 120 s. Defaults stay under personal-key limits (20 / 100). */
+	riotTrackerRateShort: getInt('RIOT_TRACKER_RATE_PER_SEC', 18),
+	riotTrackerRateLong: getInt('RIOT_TRACKER_RATE_PER_2MIN', 90),
+	/** Seconds between two tracker cycles (each cycle checks every linked account once). */
+	trackerIntervalSec: getInt('TRACKER_INTERVAL_SEC', 180),
 	autoscanEnabled: getBool('AUTOSCAN_ENABLED', false),
 	autoscanIntervalSec: getInt('AUTOSCAN_INTERVAL_SEC', 120),
 	autoscanMinPlayersPerTeam: getInt('AUTOSCAN_MIN_PLAYERS_PER_TEAM', 5),

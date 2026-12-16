@@ -4,3 +4,7 @@ dist/
 
 # Claude Code worktrees (temporary, never commit)
 .claude/worktrees/*
+
+# Generated emoji images (pnpm emojis:build)
+data/emojis/
+data/preview/

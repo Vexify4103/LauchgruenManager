@@ -1,0 +1,94 @@
+/**
+ * MongoDB state for LoL tracking.
+ *
+ *   lol_tracker_settings  one doc (_id "main"): channels, panel message ids, rank roles
+ *   lol_tracked_players   one doc per puuid: last league entries, in-game state, last LP change
+ *   lol_lp_history        one doc per detected LP change (for recaps later)
+ */
+import { getDb } from '../mongo.js';
+import type { LeagueEntry } from '../riotTracker.js';
+
+export type TrackerSettings = {
+	feedChannelId: string | null;
+	infoChannelId: string | null;
+	infoMessageIds: string[];
+	rankRolesEnabled: boolean;
+	/** Tier ("GOLD") -> Discord role id. Created by the bot on first enable. */
+	rankRoleIds: Record<string, string>;
+};
+
+export type StoredEntry = Pick<LeagueEntry, 'tier' | 'rank' | 'leaguePoints' | 'wins' | 'losses'>;
+
+export type LpChange = {
+	queueType: string;
+	delta: number | null;
+	games: number;
+	from: StoredEntry | null;
+	to: StoredEntry;
+	at: string;
+	matchId: string | null;
+};
+
+export type InGameState = { gameId: number; queueId: number; championId: number; startedAt: number };
+
+export type TrackedPlayer = {
+	_id: string; // puuid
+	discordId: string;
+	riotId: string;
+	entries: Record<string, StoredEntry>;
+	entriesLoaded: boolean;
+	lastChange: LpChange | null;
+	inGame: InGameState | null;
+	/** Matches already handled (posted or recorded), newest first. */
+	postedMatchIds: string[];
+	/** Cycles in a row where the LP changed but match-v5 did not list the game yet, per queue type. */
+	pendingAttempts?: Record<string, number>;
+	updatedAt: string;
+};
+
+const DEFAULT_SETTINGS: TrackerSettings = {
+	feedChannelId: null,
+	infoChannelId: null,
+	infoMessageIds: [],
+	rankRolesEnabled: false,
+	rankRoleIds: {},
+};
+
+export async function getTrackerSettings(): Promise<TrackerSettings> {
+	const db = await getDb();
+	const doc = await db.collection<TrackerSettings & { _id: string }>('lol_tracker_settings').findOne({ _id: 'main' });
+	if (!doc) return { ...DEFAULT_SETTINGS };
+	const { _id, ...rest } = doc;
+	void _id;
+	return { ...DEFAULT_SETTINGS, ...rest };
+}
+
+export async function updateTrackerSettings(patch: Partial<TrackerSettings>): Promise<TrackerSettings> {
+	const db = await getDb();
+	await db.collection<{ _id: string }>('lol_tracker_settings').updateOne({ _id: 'main' }, { $set: patch }, { upsert: true });
+	return getTrackerSettings();
+}
+
+const players = async () => (await getDb()).collection<TrackedPlayer>('lol_tracked_players');
+
+export async function getTrackedPlayers(): Promise<TrackedPlayer[]> {
+	return (await players()).find({}).toArray();
+}
+
+export async function getTrackedPlayer(puuid: string): Promise<TrackedPlayer | null> {
+	return (await players()).findOne({ _id: puuid });
+}
+
+export async function saveTrackedPlayer(player: TrackedPlayer): Promise<void> {
+	await (await players()).replaceOne({ _id: player._id }, player, { upsert: true });
+}
+
+export async function removeTrackedPlayersExcept(puuids: string[]): Promise<number> {
+	const res = await (await players()).deleteMany({ _id: { $nin: puuids } });
+	return res.deletedCount;
+}
+
+export async function recordLpChange(puuid: string, discordId: string, change: LpChange): Promise<void> {
+	const db = await getDb();
+	await db.collection('lol_lp_history').insertOne({ puuid, discordId, ...change });
+}

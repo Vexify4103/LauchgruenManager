@@ -2,6 +2,7 @@ import { MessageFlags } from 'discord.js';
 import { config } from '../config.js';
 import { buildMatchContainer, makeEmbed } from '../lib/embeds.js';
 import { logCommand } from '../lib/logger.js';
+import { handleLolButton } from '../lib/lol/buttons.js';
 import { loadStorage } from '../lib/storage.js';
 import { getOrCreateMatchCode } from '../lib/tournamentCodes.js';
 import type { BotEvent } from '../types.js';
@@ -39,6 +40,10 @@ const interactionCreateEvent: BotEvent<'interactionCreate'> = {
 			if (!interaction.inCachedGuild()) return;
 
 			const parts = interaction.customId.split(':');
+			if (parts[0] === 'lol') {
+				await handleLolButton(interaction);
+				return;
+			}
 			if (parts[0] !== 'fearless' || parts[1] !== 'code') return;
 
 			const matchId = parts[2];

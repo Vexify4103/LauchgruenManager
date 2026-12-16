@@ -7,7 +7,9 @@
 		"build": "tsc -p tsconfig.json",
 		"dev": "tsx src/index.ts",
 		"start": "node dist/index.js",
-		"format": "prettier --write ."
+		"format": "prettier --write .",
+		"emojis:build": "tsx src/scripts/emojis.ts build",
+		"emojis:upload": "tsx src/scripts/emojis.ts upload"
 	},
 	"dependencies": {
 		"discord.js": "^14.20.0",
@@ -18,6 +20,7 @@
 	},
 	"devDependencies": {
 		"@types/node": "^24.3.0",
+		"sharp": "^0.35.6",
 		"tsx": "^4.20.3",
 		"typescript": "^5.9.2"
 	},
