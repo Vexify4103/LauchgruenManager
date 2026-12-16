@@ -88,6 +88,7 @@ export function buildLpFeedEmbed(opts: {
 
 export type PanelMember = {
 	discordId: string;
+	displayName: string | null;
 	riotId: string;
 	solo: StoredEntry | null;
 	flex: StoredEntry | null;
@@ -98,7 +99,8 @@ export type PanelMember = {
 export type PanelGroup = { name: string; members: PanelMember[] };
 
 function panelLine(data: StaticData, m: PanelMember): string {
-	const who = `<@${m.discordId}> (${m.riotId})`;
+	// A plain name always renders; a mention shows "unknown-user" for members the viewer's client hasn't loaded.
+	const who = m.displayName ? `**${m.displayName.replace(/[*_`~|]/g, '')}** (${m.riotId})` : `**${m.riotId}**`;
 	if (m.inGame) {
 		const mins = Math.max(0, Math.round((Date.now() - m.inGame.startedAt) / 60000));
 		return `${who} : 🔴 **${queueName(m.inGame.queueId)}** as ${championEmoji(data, m.inGame.championId)} (${mins} min)`;

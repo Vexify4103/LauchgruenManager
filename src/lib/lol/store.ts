@@ -38,6 +38,8 @@ export type TrackedPlayer = {
 	_id: string; // puuid
 	discordId: string;
 	riotId: string;
+	/** Server display name at the last check (shown on the infopanel instead of a mention). */
+	displayName?: string;
 	entries: Record<string, StoredEntry>;
 	entriesLoaded: boolean;
 	lastChange: LpChange | null;

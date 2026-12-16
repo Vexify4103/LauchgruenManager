@@ -225,6 +225,7 @@ export async function refreshInfoPanel(client: Client, settings?: TrackerSetting
 
 	const toMember = (p: TrackedPlayer): PanelMember => ({
 		discordId: p.discordId,
+		displayName: p.displayName ?? null,
 		riotId: p.riotId,
 		solo: p.entries['RANKED_SOLO_5x5'] ?? null,
 		flex: p.entries['RANKED_FLEX_SR'] ?? null,
@@ -329,6 +330,26 @@ export async function syncRankRoles(client: Client): Promise<{ added: number; re
 	return { added, removed };
 }
 
+/**
+ * Display names of the given users that are still on the server, or null when
+ * the server can't be read (then nobody is dropped).
+ */
+async function serverMembers(client: Client, ids: string[]): Promise<Map<string, string> | null> {
+	const guild = await client.guilds.fetch(config.guildId).catch(() => null);
+	if (!guild) return null;
+	const names = new Map<string, string>();
+	try {
+		for (let i = 0; i < ids.length; i += 100) {
+			const found = await guild.members.fetch({ user: ids.slice(i, i + 100) });
+			for (const m of found.values()) names.set(m.id, m.displayName);
+		}
+	} catch (error) {
+		console.warn('[tracker] could not read server members:', error instanceof Error ? error.message : error);
+		return null;
+	}
+	return names;
+}
+
 // ─── Cycle + scheduling ─────────────────────────────────────────────────────
 
 export async function runTrackerCycle(client: Client): Promise<void> {
@@ -347,7 +368,13 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 		const linked = (await listVerifiedAccounts()).filter((a) => a.puuid);
 		if (!linked.length) return; // never wipe tracking state on an empty or failed read
 		const optedOut = await listOptedOutIds();
-		const accounts = linked.filter((a) => !optedOut.has(a.discordId));
+		const candidates = linked.filter((a) => !optedOut.has(a.discordId));
+		// Only members still on the server are tracked; people who left drop off the panel and feed.
+		const members = await serverMembers(
+			client,
+			candidates.map((a) => a.discordId)
+		);
+		const accounts = members ? candidates.filter((a) => members.has(a.discordId)) : candidates;
 		await removeTrackedPlayersNotIn(accounts.map((a) => a.discordId));
 		await purgeTrackingData([...optedOut]); // also catches opt-outs made on the website
 		const previous = new Map((await getTrackedPlayers()).map((p) => [p._id, p]));
@@ -366,6 +393,7 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 				const account = { ...linkedAccount, puuid };
 				const result = await checkAccount(client, data, settings, account, previous.get(puuid));
 				if (await isOptedOut(linkedAccount.discordId)) continue;
+				result.player.displayName = members?.get(linkedAccount.discordId) ?? result.player.displayName;
 				await saveTrackedPlayer(result.player);
 				checked++;
 				posted += result.posted;
