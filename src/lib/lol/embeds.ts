@@ -42,6 +42,7 @@ export function buildLpFeedEmbed(opts: {
 	change: LpChange;
 	displayName: string;
 	avatarUrl?: string;
+	highlights?: string[];
 }): EmbedBuilder {
 	const { data, match, player: p, change, displayName } = opts;
 	const queue = queueTypeLabel(change.queueType);
@@ -56,7 +57,6 @@ export function buildLpFeedEmbed(opts: {
 	else title = `${riotId} kept their LP (${queue})`;
 	if (change.games > 1) title += ` · ${change.games} games`;
 
-	const promoted = change.from?.tier && change.from.tier !== change.to.tier;
 	const rankLine = change.from?.tier ? `${rankWithEmoji(change.from)} → ${rankWithEmoji(change.to)}` : rankWithEmoji(change.to);
 
 	const kp = Math.round(killParticipation(match, p) * 100);
@@ -76,7 +76,7 @@ export function buildLpFeedEmbed(opts: {
 		.setColor(remake ? COLOR_REMAKE : p.win ? COLOR_WIN : COLOR_LOSS)
 		.setAuthor({ name: displayName, iconURL: opts.avatarUrl })
 		.setTitle(title)
-		.setDescription(`${rankLine}${promoted ? (change.delta !== null && change.delta > 0 ? '  🎉 **Promoted!**' : '  📉 **Demoted**') : ''}`)
+		.setDescription(`${opts.highlights?.length ? `${opts.highlights.join(' · ')}\n` : ''}${rankLine}`)
 		.addFields({ name: 'Game summary', value: summary }, { name: 'Build:', value: buildLine(data, p) || '—' })
 		.setFooter({ text: 'Generated' })
 		.setTimestamp(new Date(match.info.gameEndTimestamp ?? Date.now()));

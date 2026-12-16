@@ -6,10 +6,13 @@
  *   lol_lp_history        one doc per detected LP change (for recaps later)
  */
 import { getDb } from '../mongo.js';
+import type { FeedMode } from './highlights.js';
 import type { LeagueEntry } from '../riotTracker.js';
 
 export type TrackerSettings = {
 	feedChannelId: string | null;
+	/** "highlights": only rank changes, streak milestones and standout games. "all": every ranked game. */
+	feedMode: FeedMode;
 	infoChannelId: string | null;
 	infoMessageIds: string[];
 	rankRolesEnabled: boolean;
@@ -43,11 +46,14 @@ export type TrackedPlayer = {
 	postedMatchIds: string[];
 	/** Cycles in a row where the LP changed but match-v5 did not list the game yet, per queue type. */
 	pendingAttempts?: Record<string, number>;
+	/** Current streak per queue type: +n wins or -n losses in a row. */
+	streaks?: Record<string, number>;
 	updatedAt: string;
 };
 
 const DEFAULT_SETTINGS: TrackerSettings = {
 	feedChannelId: null,
+	feedMode: 'highlights',
 	infoChannelId: null,
 	infoMessageIds: [],
 	rankRolesEnabled: false,

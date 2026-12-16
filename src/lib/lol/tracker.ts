@@ -21,8 +21,9 @@ import { loadStorage } from '../storage.js';
 import { listVerifiedAccounts, type VerifiedRiotAccount } from '../verifiedAccounts.js';
 import { isOptedOut, listOptedOutIds, purgeTrackingData } from './optout.js';
 import { trackerPuuid } from './puuidMap.js';
+import { feedHighlights, nextStreak } from './highlights.js';
 import { buildInfoPanelEmbeds, buildLpFeedEmbed, matchStatsButton, type PanelGroup, type PanelMember } from './embeds.js';
-import { getMatchCached, participantOf } from './matches.js';
+import { getMatchCached, isRemake, participantOf } from './matches.js';
 import {
 	getTrackedPlayers,
 	getTrackerSettings,
@@ -165,6 +166,7 @@ async function checkAccount(
 			}
 			// Gave up waiting: keep the new rank, record the change without a match.
 			delete pending[change.queueType];
+			player.streaks = { ...(player.streaks ?? {}), [change.queueType]: nextStreak(player.streaks?.[change.queueType] ?? 0, change, null) };
 			player.lastChange = change;
 			await recordLpChange(account.puuid, account.discordId, change);
 			continue;
@@ -175,7 +177,14 @@ async function checkAccount(
 		player.lastChange = change;
 		player.postedMatchIds = [change.matchId, ...player.postedMatchIds].slice(0, 20);
 
-		const channel = await textChannel(client, settings.feedChannelId);
+		const streaks = { ...(player.streaks ?? {}) };
+		const previousStreak = streaks[change.queueType] ?? 0;
+		streaks[change.queueType] = nextStreak(previousStreak, change, isRemake(match) ? null : me.win);
+		player.streaks = streaks;
+		const highlights = feedHighlights(change, match, me, streaks[change.queueType], previousStreak);
+		const worthPosting = settings.feedMode === 'all' || highlights.length > 0;
+
+		const channel = worthPosting ? await textChannel(client, settings.feedChannelId) : null;
 		if (channel) {
 			try {
 				const member = await channel.guild.members.fetch(account.discordId).catch(() => null);
@@ -186,6 +195,7 @@ async function checkAccount(
 					change,
 					displayName: member?.displayName ?? account.gameName,
 					avatarUrl: member?.displayAvatarURL(),
+					highlights,
 				});
 				await channel.send({ embeds: [embed], components: [matchStatsButton(change.matchId, match.info.participants.indexOf(me))] });
 				posted++;

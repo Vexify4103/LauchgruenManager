@@ -24,6 +24,15 @@ const trackerCommand: BotCommand = {
 						.setDescription('Text channel')
 						.addChannelTypes(...TEXT_CHANNELS)
 				)
+				.addStringOption((o) =>
+					o
+						.setName('mode')
+						.setDescription('Which games get a post (default: highlights)')
+						.addChoices(
+							{ name: 'Highlights: rank ups/downs, streaks of 3+, pentas, 15+ kills, perfect games', value: 'highlights' },
+							{ name: 'All ranked games', value: 'all' }
+						)
+				)
 		)
 		.addSubcommand((s) =>
 			s
@@ -54,7 +63,9 @@ const trackerCommand: BotCommand = {
 			const channel = interaction.options.getChannel('channel');
 			await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 			if (sub === 'feed') {
-				await updateTrackerSettings({ feedChannelId: channel?.id ?? null });
+				const mode = interaction.options.getString('mode');
+				// Only change the mode when it was given, so turning the feed off keeps it.
+				await updateTrackerSettings({ feedChannelId: channel?.id ?? null, ...(mode ? { feedMode: mode === 'all' ? 'all' : 'highlights' } : {}) });
 			} else {
 				const old = await getTrackerSettings();
 				if (old.infoChannelId && old.infoMessageIds.length) {
@@ -144,7 +155,7 @@ const trackerCommand: BotCommand = {
 		await interaction.reply({
 			embeds: [
 				makeEmbed('info', 'LoL tracker').addFields(
-					{ name: 'LP feed', value: settings.feedChannelId ? `<#${settings.feedChannelId}>` : 'off', inline: true },
+					{ name: 'LP feed', value: settings.feedChannelId ? `<#${settings.feedChannelId}> (${settings.feedMode})` : 'off', inline: true },
 					{ name: 'Infopanel', value: settings.infoChannelId ? `<#${settings.infoChannelId}>` : 'off', inline: true },
 					{ name: 'Rank roles', value: settings.rankRolesEnabled ? 'on' : 'off', inline: true },
 					{
