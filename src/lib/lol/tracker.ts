@@ -17,7 +17,7 @@ import { getStaticData, type StaticData } from '../ddragon.js';
 import { logInfo } from '../logger.js';
 import { RiotApiError } from '../riot.js';
 import { QUEUE_FLEX, QUEUE_SOLO, TIER_ORDER, getActiveGame, getLeagueEntries, getMatchIds, rankScore, tierLabel, type LeagueEntry } from '../riotTracker.js';
-import { loadStorage } from '../storage.js';
+import { loadStorageFresh } from '../storage.js';
 import { listVerifiedAccounts, type VerifiedRiotAccount } from '../verifiedAccounts.js';
 import { isOptedOut, listOptedOutIds, purgeTrackingData } from './optout.js';
 import { trackerPuuid } from './puuidMap.js';
@@ -220,7 +220,7 @@ export async function refreshInfoPanel(client: Client, settings?: TrackerSetting
 	const channel = await textChannel(client, settings.infoChannelId);
 	if (!channel) return;
 	const data = await getStaticData();
-	const [allTracked, storage, optedOut] = await Promise.all([getTrackedPlayers(), loadStorage(), listOptedOutIds()]);
+	const [allTracked, storage, optedOut] = await Promise.all([getTrackedPlayers(), loadStorageFresh(), listOptedOutIds()]);
 	const tracked = allTracked.filter((p) => !optedOut.has(p.discordId));
 
 	const toMember = (p: TrackedPlayer): PanelMember => ({

@@ -40,6 +40,11 @@ async function writeToDb(storage: Storage): Promise<void> {
 	await db.collection<StorageDoc>(COLLECTION).replaceOne({ _id: DOC_ID }, { ...storage }, { upsert: true });
 }
 
+/** Reads straight from MongoDB, ignoring the cache: the website can change teams (e.g. archiving clears them). */
+export async function loadStorageFresh(): Promise<Storage> {
+	return readFromDb();
+}
+
 export async function loadStorage(): Promise<Storage> {
 	if (!cache) {
 		cache = await readFromDb();
@@ -49,7 +54,9 @@ export async function loadStorage(): Promise<Storage> {
 
 export async function updateStorage<T>(mutator: (storage: Storage) => T | Promise<T>): Promise<T> {
 	const next = writeQueue.then(async () => {
-		const storage = await loadStorage();
+		// Re-read first: the website also writes bot_state, and saving a stale cached copy would undo its changes.
+		const storage = await readFromDb();
+		cache = storage;
 		const result = await mutator(storage);
 		await writeToDb(storage);
 		return result;
