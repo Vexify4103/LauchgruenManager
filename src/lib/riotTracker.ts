@@ -158,6 +158,7 @@ const QUEUE_NAMES: Record<number, string> = {
 	1700: 'Arena',
 	1900: 'URF',
 	2300: 'Brawl',
+	2400: 'ARAM Mayhem',
 };
 
 export function queueName(queueId: number): string {

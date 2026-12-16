@@ -8,7 +8,7 @@ import { EmbedBuilder, type Client, type GuildTextBasedChannel, type Message } f
 import { getDb } from '../mongo.js';
 import { rankEmoji } from '../emojis.js';
 import { formatRank, isApex, queueTypeLabel, rankScore } from '../riotTracker.js';
-import { COLOR_NEUTRAL } from './embeds.js';
+import { COLOR_NEUTRAL, packEmbedsIntoMessages } from './embeds.js';
 import { listOptedOutIds } from './optout.js';
 import { getTrackedPlayers, getTrackerSettings, updateTrackerSettings, type StoredEntry, type TrackedPlayer } from './store.js';
 
@@ -19,7 +19,6 @@ const LEADERBOARD_REFRESH_MS = 60 * 60 * 1000;
 const TOP = 10;
 const RECAP_TOP = 5;
 const MIN_WINRATE_GAMES = 20;
-const MESSAGE_CHAR_BUDGET = 5800; // Discord allows 6000 characters across all embeds of one message
 
 // ─── Time helpers (Europe/Berlin) ───────────────────────────────────────────
 
@@ -189,30 +188,6 @@ export async function buildLeaderboardEmbeds(now = new Date()): Promise<EmbedBui
 	return embeds;
 }
 
-function embedLength(e: EmbedBuilder): number {
-	const j = e.toJSON();
-	return (j.title?.length ?? 0) + (j.description?.length ?? 0) + (j.footer?.text.length ?? 0);
-}
-
-/** Groups embeds into messages under Discord's per-message limits. */
-function packMessages(embeds: EmbedBuilder[]): EmbedBuilder[][] {
-	const messages: EmbedBuilder[][] = [];
-	let current: EmbedBuilder[] = [];
-	let size = 0;
-	for (const e of embeds) {
-		const len = embedLength(e);
-		if (current.length && (size + len > MESSAGE_CHAR_BUDGET || current.length >= 10)) {
-			messages.push(current);
-			current = [];
-			size = 0;
-		}
-		current.push(e);
-		size += len;
-	}
-	if (current.length) messages.push(current);
-	return messages;
-}
-
 async function textChannel(client: Client, id: string | null): Promise<GuildTextBasedChannel | null> {
 	if (!id) return null;
 	const ch = await client.channels.fetch(id).catch(() => null);
@@ -232,7 +207,7 @@ async function doRefreshLeaderboards(client: Client): Promise<void> {
 	const settings = await getTrackerSettings();
 	const channel = await textChannel(client, settings.leaderboardChannelId);
 	if (!channel) return;
-	const messages = packMessages(await buildLeaderboardEmbeds());
+	const messages = packEmbedsIntoMessages(await buildLeaderboardEmbeds());
 
 	const ids = [...settings.leaderboardMessageIds];
 	const keep: string[] = [];

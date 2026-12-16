@@ -2,8 +2,8 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
 import type { RiotMatch, RiotMatchParticipant } from '../../types.js';
 import { championIconUrl, profileIconUrl, type StaticData } from '../ddragon.js';
-import { championEmoji, emoji, itemEmoji, positionEmoji, rankEmoji, runeEmoji, spellEmoji } from '../emojis.js';
-import { formatRank, queueName, queueTypeLabel, type LeagueEntry, type Mastery } from '../riotTracker.js';
+import { championEmoji, itemEmoji, positionEmoji, rankEmoji, runeEmoji, spellEmoji } from '../emojis.js';
+import { formatRank, isApex, queueName, queueTypeLabel, rankScore, type LeagueEntry, type Mastery } from '../riotTracker.js';
 import { cs, formatDuration, formatNumber, itemsOf, keystoneOf, killParticipation, isRemake, playerName, secondaryTreeOf, teamPlayers } from './matches.js';
 import type { LpChange, StoredEntry } from './store.js';
 
@@ -98,27 +98,42 @@ export type PanelMember = {
 
 export type PanelGroup = { name: string; members: PanelMember[] };
 
-function panelLine(data: StaticData, m: PanelMember): string {
-	const who = `<@${m.discordId}> (${m.riotId})`;
-	if (m.inGame) {
-		const mins = Math.max(0, Math.round((Date.now() - m.inGame.startedAt) / 60000));
-		return `${who} : 🔴 **${queueName(m.inGame.queueId)}** as ${championEmoji(data, m.inGame.championId)} (${mins} min)`;
-	}
-	const main = m.solo ?? m.flex;
-	const queue = m.solo ? 'Solo/Duo' : m.flex ? 'Flex' : null;
-	let line = `${who} : ${main ? rankWithEmoji(main) : `${rankEmoji(null)} Unranked`}`;
-	const change = m.lastChange;
-	if (change && change.delta !== null && Date.now() - Date.parse(change.at) < 24 * 3600 * 1000) {
-		const arrow = change.delta >= 0 ? `▲ +${change.delta}` : `▼ ${change.delta}`;
-		line += ` (${arrow} / ${queueTypeLabel(change.queueType)})`;
-	} else if (queue === 'Flex') {
-		line += ' (Flex)';
-	}
-	return line;
+const TIER_ORDER_DESC = ['CHALLENGER', 'GRANDMASTER', 'MASTER', 'DIAMOND', 'EMERALD', 'PLATINUM', 'GOLD', 'SILVER', 'BRONZE', 'IRON'];
+const DIVISION_NUMBER: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4 };
+
+function mainEntry(m: PanelMember): StoredEntry | null {
+	return m.solo?.tier ? m.solo : m.flex?.tier ? m.flex : null;
+}
+
+/** "▲+20" / "▼-19" for an LP change in the last 24 hours, else "". */
+function recentChange(m: PanelMember): string {
+	const c = m.lastChange;
+	if (!c || c.delta === null || Date.now() - Date.parse(c.at) > 24 * 3600 * 1000) return '';
+	return c.delta >= 0 ? ` ▲+${c.delta}` : ` ▼${c.delta}`;
+}
+
+/** Short rank without tier name (the tier is the section header): "2 · 54 LP" or "612 LP". */
+function shortRank(e: StoredEntry): string {
+	return isApex(e.tier) ? `${e.leaguePoints} LP` : `${DIVISION_NUMBER[e.rank] ?? e.rank} · ${e.leaguePoints} LP`;
+}
+
+function inGameLine(data: StaticData, m: PanelMember): string {
+	const g = m.inGame!;
+	const mins = Math.max(0, Math.round((Date.now() - g.startedAt) / 60000));
+	return `<@${m.discordId}> · ${championEmoji(data, g.championId)} ${queueName(g.queueId)} · ${mins} min`;
+}
+
+function memberLine(m: PanelMember, withTier: boolean): string {
+	const e = mainEntry(m);
+	const live = m.inGame ? ' 🔴' : '';
+	if (!e) return `<@${m.discordId}> ${rankEmoji(null)} Unranked${live}`;
+	const rank = withTier ? `${rankEmoji(e.tier)} ${formatRank(e)}` : shortRank(e);
+	const flexOnly = !m.solo?.tier ? ' (Flex)' : '';
+	return `<@${m.discordId}> ${rank}${flexOnly}${recentChange(m)}${live}`;
 }
 
 function avgRank(members: PanelMember[]): string | null {
-	const scores = members.map((m) => m.solo ?? m.flex).filter((e): e is StoredEntry => Boolean(e?.tier));
+	const scores = members.map(mainEntry).filter((e): e is StoredEntry => Boolean(e));
 	if (!scores.length) return null;
 	const tiers = ['IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'EMERALD', 'DIAMOND', 'MASTER', 'GRANDMASTER', 'CHALLENGER'];
 	const divs = ['IV', 'III', 'II', 'I'];
@@ -129,39 +144,92 @@ function avgRank(members: PanelMember[]): string | null {
 	return `${tier.charAt(0)}${tier.slice(1).toLowerCase()} ${4 - (avg % 4)}`;
 }
 
-/** Splits the panel into embeds of at most ~3900 characters each. */
+/** Members sorted into tier sections, unranked collapsed into one line. */
+function tierSections(members: PanelMember[]): string[] {
+	const lines: string[] = [];
+	for (const tier of TIER_ORDER_DESC) {
+		const inTier = members.filter((m) => mainEntry(m)?.tier === tier).sort((x, y) => rankScore(mainEntry(y)!) - rankScore(mainEntry(x)!));
+		if (!inTier.length) continue;
+		lines.push(`${rankEmoji(tier)} **${tier.charAt(0)}${tier.slice(1).toLowerCase()}** · ${inTier.length}`);
+		lines.push(...inTier.map((m) => memberLine(m, false)));
+	}
+	const unranked = members.filter((m) => !mainEntry(m));
+	if (unranked.length) lines.push(`${rankEmoji(null)} **Unranked** · ${unranked.length}`, unranked.map((m) => `<@${m.discordId}>${m.inGame ? ' 🔴' : ''}`).join(' '));
+	return lines;
+}
+
+/**
+ * Compact panel: who is in game on top, then everyone by tier (or by team
+ * while a tournament has teams). Returns embeds of at most ~3900 characters;
+ * pack them into messages with packEmbedsIntoMessages.
+ */
 export function buildInfoPanelEmbeds(data: StaticData, groups: PanelGroup[], meta: { refreshedEveryMin: number; inGameCount: number }): EmbedBuilder[] {
-	const blocks: string[] = [];
-	for (const g of groups) {
-		if (!g.members.length) continue;
-		const avg = avgRank(g.members);
-		const header = `### ${g.name}${avg ? ` (Avg rank: ${avg})` : ''}`;
-		blocks.push([header, ...g.members.map((m) => panelLine(data, m))].join('\n'));
+	const all = groups.flatMap((g) => g.members);
+	const lines: string[] = [];
+
+	const playing = all.filter((m) => m.inGame);
+	if (playing.length) {
+		lines.push(`🔴 **In game now** · ${playing.length}`, ...playing.map((m) => inGameLine(data, m)), '');
+	}
+
+	const teams = groups.filter((g) => g.members.length);
+	if (teams.length > 1) {
+		for (const g of teams) {
+			const avg = avgRank(g.members);
+			lines.push(`**${g.name}**${avg ? ` · Avg ${avg}` : ''}`, ...g.members.map((m) => memberLine(m, true)), '');
+		}
+	} else {
+		lines.push(...tierSections(all));
 	}
 
 	const pages: string[] = [];
 	let current = '';
-	for (const block of blocks) {
-		for (const line of block.split('\n')) {
-			if (current.length + line.length + 1 > 3900) {
-				pages.push(current);
-				current = '';
-			}
-			current += (current ? '\n' : '') + line;
+	for (const line of lines) {
+		if (current.length + line.length + 1 > 3900) {
+			pages.push(current);
+			current = '';
 		}
-		current += '\n';
+		current += (current ? '\n' : '') + line;
 	}
 	if (current.trim()) pages.push(current);
 	if (!pages.length) pages.push('*No linked accounts yet.*');
 
 	return pages.map((text, i) => {
 		const embed = new EmbedBuilder().setColor(COLOR_NEUTRAL).setDescription(text);
-		if (i === 0) embed.setTitle(`${emoji('lg_fill', '📋')} Information Panel`);
+		if (i === 0) embed.setTitle('📋 Information Panel');
 		if (i === pages.length - 1) {
-			embed.setFooter({ text: `${meta.inGameCount} in game · Refreshed about every ${meta.refreshedEveryMin} minutes · Last update` }).setTimestamp(new Date());
+			embed
+				.setFooter({ text: `${all.length} tracked · ${meta.inGameCount} in game · ▲▼ = LP change in the last 24 h · refreshed about every ${meta.refreshedEveryMin} min` })
+				.setTimestamp(new Date());
 		}
 		return embed;
 	});
+}
+
+const MESSAGE_CHAR_BUDGET = 5800; // Discord: 6000 characters across all embeds of one message
+
+function embedLength(e: EmbedBuilder): number {
+	const j = e.toJSON();
+	return (j.title?.length ?? 0) + (j.description?.length ?? 0) + (j.footer?.text.length ?? 0) + (j.fields ?? []).reduce((n, f) => n + f.name.length + f.value.length, 0);
+}
+
+/** Groups embeds into as few messages as Discord's limits allow (6000 chars, 10 embeds). */
+export function packEmbedsIntoMessages(embeds: EmbedBuilder[]): EmbedBuilder[][] {
+	const messages: EmbedBuilder[][] = [];
+	let current: EmbedBuilder[] = [];
+	let size = 0;
+	for (const e of embeds) {
+		const len = embedLength(e);
+		if (current.length && (size + len > MESSAGE_CHAR_BUDGET || current.length >= 10)) {
+			messages.push(current);
+			current = [];
+			size = 0;
+		}
+		current.push(e);
+		size += len;
+	}
+	if (current.length) messages.push(current);
+	return messages;
 }
 
 // ─── Profile ────────────────────────────────────────────────────────────────

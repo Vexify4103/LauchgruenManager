@@ -22,7 +22,7 @@ import { listVerifiedAccounts, type VerifiedRiotAccount } from '../verifiedAccou
 import { isOptedOut, listOptedOutIds, purgeTrackingData } from './optout.js';
 import { trackerPuuid } from './puuidMap.js';
 import { feedHighlights, nextStreak } from './highlights.js';
-import { buildInfoPanelEmbeds, buildLpFeedEmbed, matchStatsButton, type PanelGroup, type PanelMember } from './embeds.js';
+import { buildInfoPanelEmbeds, buildLpFeedEmbed, matchStatsButton, packEmbedsIntoMessages, type PanelGroup, type PanelMember } from './embeds.js';
 import { getMatchCached, isRemake, participantOf } from './matches.js';
 import {
 	getTrackedPlayers,
@@ -254,15 +254,16 @@ export async function refreshInfoPanel(client: Client, settings?: TrackerSetting
 		inGameCount: tracked.filter((p) => p.inGame).length,
 	});
 
+	const messages = packEmbedsIntoMessages(embeds);
 	const ids = [...settings.infoMessageIds];
 	const keep: string[] = [];
-	for (let i = 0; i < embeds.length; i++) {
+	for (let i = 0; i < messages.length; i++) {
 		let msg: Message | null = ids[i] ? await channel.messages.fetch(ids[i]).catch(() => null) : null;
-		if (msg) await msg.edit({ embeds: [embeds[i]] });
-		else msg = await channel.send({ embeds: [embeds[i]] });
+		if (msg) await msg.edit({ embeds: messages[i] });
+		else msg = await channel.send({ embeds: messages[i], allowedMentions: { parse: [] } });
 		keep.push(msg.id);
 	}
-	for (const extra of ids.slice(embeds.length)) {
+	for (const extra of ids.slice(messages.length)) {
 		await channel.messages.delete(extra).catch(() => null);
 	}
 	if (keep.join() !== ids.join()) await updateTrackerSettings({ infoMessageIds: keep });
