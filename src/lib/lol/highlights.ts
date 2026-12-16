@@ -13,6 +13,9 @@ export type FeedMode = 'highlights' | 'all';
 /** Win streaks (+) and loss streaks (-) that get a post. */
 const STREAK_MILESTONES = [3, 5, 7, 10];
 
+/** A 0-death game only counts as a highlight with at least this many kills + assists. */
+const PERFECT_GAME_MIN_TAKEDOWNS = 20;
+
 function isMilestone(n: number): boolean {
 	return STREAK_MILESTONES.includes(n) || (n > 10 && n % 5 === 0);
 }
@@ -65,7 +68,7 @@ export function feedHighlights(change: LpChange, match: RiotMatch, me: RiotMatch
 		if (me.pentaKills > 0) reasons.push('⚔️ **PENTAKILL**');
 		else if (me.quadraKills > 0) reasons.push('⚔️ **Quadrakill**');
 		if (me.kills >= 15) reasons.push(`💥 **${me.kills} kills**`);
-		if (me.deaths === 0 && me.kills + me.assists >= 10) reasons.push('🛡️ **Perfect game** (0 deaths)');
+		if (me.deaths === 0 && me.kills + me.assists >= PERFECT_GAME_MIN_TAKEDOWNS) reasons.push(`🛡️ **Perfect game** (0 deaths, ${me.kills + me.assists} kills + assists)`);
 	}
 	return reasons;
 }
