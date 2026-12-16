@@ -4,6 +4,7 @@ import { startAutoscan } from '../lib/autoscan.js';
 import { getStaticData } from '../lib/ddragon.js';
 import { loadApplicationEmojis } from '../lib/emojis.js';
 import { startTracker } from '../lib/lol/tracker.js';
+import { startRankings } from '../lib/lol/rankings.js';
 import { startStreamScheduleReminder } from '../lib/streamScheduleReminder.js';
 import { deployGuildCommands } from '../lib/deployCommands.js';
 import { logInfo } from '../lib/logger.js';
@@ -84,6 +85,7 @@ const clientReadyEvent: BotEvent<'clientReady'> = {
 			console.log(`[startup] ${emojiCount} application emojis loaded.`);
 			await getStaticData().catch((error) => console.warn('[startup] Data Dragon unavailable:', error));
 			startTracker(client);
+			startRankings(client);
 
 			logInfo(client, '🟢 Bot started', `Logged in as **${client.user?.tag ?? '?'}** · Autoscan: **${config.autoscanEnabled ? 'on' : 'off'}**`);
 

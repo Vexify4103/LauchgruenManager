@@ -18,6 +18,12 @@ export type TrackerSettings = {
 	rankRolesEnabled: boolean;
 	/** Tier ("GOLD") -> Discord role id. Created by the bot on first enable. */
 	rankRoleIds: Record<string, string>;
+	leaderboardChannelId: string | null;
+	leaderboardMessageIds: string[];
+	recapChannelId: string | null;
+	/** End (exclusive, ISO) of the last weekly / monthly recap that was posted. */
+	lastWeeklyRecapEnd: string | null;
+	lastMonthlyRecapEnd: string | null;
 };
 
 export type StoredEntry = Pick<LeagueEntry, 'tier' | 'rank' | 'leaguePoints' | 'wins' | 'losses'>;
@@ -60,6 +66,11 @@ const DEFAULT_SETTINGS: TrackerSettings = {
 	infoMessageIds: [],
 	rankRolesEnabled: false,
 	rankRoleIds: {},
+	leaderboardChannelId: null,
+	leaderboardMessageIds: [],
+	recapChannelId: null,
+	lastWeeklyRecapEnd: null,
+	lastMonthlyRecapEnd: null,
 };
 
 export async function getTrackerSettings(): Promise<TrackerSettings> {
