@@ -264,7 +264,7 @@ export async function buildRecapEmbed(kind: 'week' | 'month', start: Date, end: 
 					.join('\n'),
 			}
 		)
-		.setFooter({ text: 'LauchManager' })
+		.setFooter({ text: preview ? 'Updates every hour · the final recap posts Monday 00:05 · last update' : 'LauchManager' })
 		.setTimestamp(end);
 }
 
@@ -295,6 +295,32 @@ async function doPostRecap(client: Client, kind: 'week' | 'month'): Promise<void
 		throw error;
 	}
 	console.log(`[recap] posted ${kind} recap ${start.toISOString()} – ${end.toISOString()}`);
+	// Keep the running-week message below the newest recap.
+	if (settings.recapPreviewMessageId) await channel.messages.delete(settings.recapPreviewMessageId).catch(() => null);
+	await updateTrackerSettings({ recapPreviewMessageId: null });
+	await doRefreshRecapPreview(client);
+}
+
+/** Edits (or posts) the "This week so far" message in the recap channel. */
+export function refreshRecapPreview(client: Client): Promise<void> {
+	const run = recapQueue.then(() => doRefreshRecapPreview(client));
+	recapQueue = run.catch(() => undefined);
+	return run;
+}
+
+async function doRefreshRecapPreview(client: Client): Promise<void> {
+	const settings = await getTrackerSettings();
+	const channel = await textChannel(client, settings.recapChannelId);
+	if (!channel) return;
+	const now = new Date();
+	const embed = (await buildRecapEmbed('week', startOfWeek(now), now, true)).setTimestamp(now);
+	const existing = settings.recapPreviewMessageId ? await channel.messages.fetch(settings.recapPreviewMessageId).catch(() => null) : null;
+	if (existing) {
+		await existing.edit({ embeds: [embed] });
+		return;
+	}
+	const msg = await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+	await updateTrackerSettings({ recapPreviewMessageId: msg.id });
 }
 
 let leaderboardTimer: NodeJS.Timeout | null = null;
@@ -302,7 +328,10 @@ const tasks: ScheduledTask[] = [];
 
 export function startRankings(client: Client): void {
 	if (leaderboardTimer) return;
-	const refresh = () => refreshLeaderboards(client).catch((e) => console.warn('[leaderboard] refresh failed:', e));
+	const refresh = () => {
+		void refreshLeaderboards(client).catch((e) => console.warn('[leaderboard] refresh failed:', e));
+		void refreshRecapPreview(client).catch((e) => console.warn('[recap] preview refresh failed:', e));
+	};
 	leaderboardTimer = setInterval(refresh, LEADERBOARD_REFRESH_MS);
 	setTimeout(refresh, 60_000);
 

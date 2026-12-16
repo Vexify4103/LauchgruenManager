@@ -21,6 +21,8 @@ export type TrackerSettings = {
 	leaderboardChannelId: string | null;
 	leaderboardMessageIds: string[];
 	recapChannelId: string | null;
+	/** "This week so far" message in the recap channel, edited every hour. */
+	recapPreviewMessageId: string | null;
 	/** End (exclusive, ISO) of the last weekly / monthly recap that was posted. */
 	lastWeeklyRecapEnd: string | null;
 	lastMonthlyRecapEnd: string | null;
@@ -69,6 +71,7 @@ const DEFAULT_SETTINGS: TrackerSettings = {
 	leaderboardChannelId: null,
 	leaderboardMessageIds: [],
 	recapChannelId: null,
+	recapPreviewMessageId: null,
 	lastWeeklyRecapEnd: null,
 	lastMonthlyRecapEnd: null,
 };

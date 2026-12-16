@@ -5,7 +5,7 @@ import { loadApplicationEmojis } from '../../lib/emojis.js';
 import { getTrackedPlayers, getTrackerSettings, updateTrackerSettings } from '../../lib/lol/store.js';
 import { ensureRankRoles, getTrackerStatus, isTrackerRunning, refreshInfoPanel, runTrackerCycle, syncRankRoles } from '../../lib/lol/tracker.js';
 import { listVerifiedAccounts } from '../../lib/verifiedAccounts.js';
-import { buildRecapEmbed, previousPeriod, refreshLeaderboards, startOfMonth, startOfWeek } from '../../lib/lol/rankings.js';
+import { buildRecapEmbed, previousPeriod, refreshLeaderboards, refreshRecapPreview, startOfMonth, startOfWeek } from '../../lib/lol/rankings.js';
 import type { BotCommand } from '../../types.js';
 
 const TEXT_CHANNELS = [ChannelType.GuildText, ChannelType.GuildAnnouncement] as const;
@@ -165,12 +165,19 @@ Check the bot's permissions there; it retries every hour.`
 				return;
 			}
 			const channel = interaction.options.getChannel('channel');
+			const old = await getTrackerSettings();
+			if (old.recapChannelId && old.recapPreviewMessageId) {
+				const oldChannel = await client.channels.fetch(old.recapChannelId).catch(() => null);
+				if (oldChannel?.isTextBased() && !oldChannel.isDMBased()) await oldChannel.messages.delete(old.recapPreviewMessageId).catch(() => null);
+			}
 			// Start with the next recap; the periods before tracking started have no data.
 			await updateTrackerSettings({
+				recapPreviewMessageId: null,
 				recapChannelId: channel?.id ?? null,
 				lastWeeklyRecapEnd: previousPeriod('week').end.toISOString(),
 				lastMonthlyRecapEnd: previousPeriod('month').end.toISOString(),
 			});
+			if (channel) await refreshRecapPreview(client).catch((e) => console.warn('[recap] preview:', e));
 			await interaction.editReply({
 				embeds: [
 					makeEmbed(
