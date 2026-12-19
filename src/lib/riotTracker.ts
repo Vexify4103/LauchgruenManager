@@ -7,6 +7,7 @@
  * budget. Background work asks with priority "low" so slash commands, which a
  * person waits on, go first.
  */
+import { cachedQueueName } from './ddragon.js';
 import { config } from '../config.js';
 import type { RiotMatch } from '../types.js';
 import { RiotApiError } from './riot.js';
@@ -143,6 +144,7 @@ export function queueTypeLabel(queueType: string): string {
 	return queueType;
 }
 
+/** Preferred labels; every other queue uses Riot's own name from the static data. */
 const QUEUE_NAMES: Record<number, string> = {
 	0: 'Custom',
 	400: 'Normal Draft',
@@ -156,13 +158,18 @@ const QUEUE_NAMES: Record<number, string> = {
 	720: 'ARAM Clash',
 	900: 'ARURF',
 	1700: 'Arena',
+	1710: 'Arena',
+	1750: 'Arena', // 3x6
 	1900: 'URF',
 	2300: 'Brawl',
 	2400: 'ARAM Mayhem',
+	2401: 'ARAM Mayhem',
+	2403: 'ARAM Mayhem',
+	2405: 'ARAM Mayhem',
 };
 
 export function queueName(queueId: number): string {
-	return QUEUE_NAMES[queueId] ?? `Queue ${queueId}`;
+	return QUEUE_NAMES[queueId] ?? cachedQueueName(queueId) ?? `Queue ${queueId}`;
 }
 
 const TIER_ORDER = ['IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'EMERALD', 'DIAMOND', 'MASTER', 'GRANDMASTER', 'CHALLENGER'];

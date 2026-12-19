@@ -1,6 +1,6 @@
 /**
  * Static League data from Data Dragon (champions, items, summoner spells,
- * runes) and CommunityDragon (stat shards). Loaded once and refreshed every
+ * runes) and CommunityDragon (stat shards, queue names). Loaded once and refreshed every
  * 12 hours so new patches show up without a restart.
  */
 
@@ -23,6 +23,7 @@ export type StaticData = {
 	spells: Map<number, Spell>;
 	runes: Map<number, Rune>;
 	shards: StatShard[];
+	queueNames: Map<number, string>;
 };
 
 async function getJson<T>(url: string): Promise<T> {
@@ -38,16 +39,18 @@ type DdItemFile = {
 type DdSpellFile = { data: Record<string, { id: string; key: string; name: string; modes: string[] }> };
 type DdRuneTree = { id: number; key: string; name: string; icon: string; slots: { runes: { id: number; key: string; name: string; icon: string }[] }[] };
 type CdPerk = { id: number; name: string; iconPath: string };
+type CdQueue = { id: number; name: string; shortName: string };
 
 export async function fetchStaticData(version?: string): Promise<StaticData> {
 	const v = version ?? (await getJson<string[]>(`${DDRAGON}/api/versions.json`))[0];
 	const base = `${DDRAGON}/cdn/${v}/data/en_US`;
-	const [champFile, itemFile, spellFile, runeTrees, perks] = await Promise.all([
+	const [champFile, itemFile, spellFile, runeTrees, perks, queues] = await Promise.all([
 		getJson<DdChampionFile>(`${base}/champion.json`),
 		getJson<DdItemFile>(`${base}/item.json`),
 		getJson<DdSpellFile>(`${base}/summoner.json`),
 		getJson<DdRuneTree[]>(`${base}/runesReforged.json`),
 		getJson<CdPerk[]>(`${CDRAGON_GAME_DATA}/v1/perks.json`).catch(() => [] as CdPerk[]),
+		getJson<CdQueue[]>(`${CDRAGON_GAME_DATA}/v1/queues.json`).catch(() => [] as CdQueue[]),
 	]);
 
 	const champions = Object.values(champFile.data).map((c) => ({ id: c.id, key: Number(c.key), name: c.name }));
@@ -72,6 +75,12 @@ export async function fetchStaticData(version?: string): Promise<StaticData> {
 	}
 	const shards = perks.filter((p) => p.id >= 5000 && p.id < 5100);
 
+	const queueNames = new Map<number, string>();
+	for (const q of queues) {
+		const name = q.shortName || q.name; // "name" can be an internal codename
+		if (name) queueNames.set(q.id, name);
+	}
+
 	return {
 		version: v,
 		champions,
@@ -81,6 +90,7 @@ export async function fetchStaticData(version?: string): Promise<StaticData> {
 		spells,
 		runes,
 		shards,
+		queueNames,
 	};
 }
 
@@ -105,6 +115,11 @@ export async function getStaticData(): Promise<StaticData> {
 		return cache.data; // serve stale while refreshing
 	}
 	return loading;
+}
+
+/** Riot's name for a queue, once static data is loaded. */
+export function cachedQueueName(queueId: number): string | undefined {
+	return cache?.data.queueNames.get(queueId);
 }
 
 export function championName(data: StaticData, championIdOrKey: number | string): string {
