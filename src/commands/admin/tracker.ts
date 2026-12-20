@@ -55,7 +55,7 @@ const trackerCommand: BotCommand = {
 		.addSubcommand((s) =>
 			s
 				.setName('leaderboard')
-				.setDescription('Channel for the 8 leaderboards, refreshed every hour (leave empty to turn off).')
+				.setDescription('Channel for the 8 leaderboards, refreshed at every full hour (leave empty to turn off).')
 				.addChannelOption((o) =>
 					o
 						.setName('channel')
@@ -141,7 +141,7 @@ const trackerCommand: BotCommand = {
 								'error',
 								'Leaderboards',
 								`Saved, but posting in ${channel} failed: ${error instanceof Error ? error.message : error}
-Check the bot's permissions there; it retries every hour.`
+Check the bot's permissions there; it retries at the next full hour.`
 							),
 						],
 					});
@@ -149,7 +149,7 @@ Check the bot's permissions there; it retries every hour.`
 				}
 			}
 			await interaction.editReply({
-				embeds: [makeEmbed('success', 'Leaderboards', channel ? `Leaderboards posted in ${channel}, refreshed every hour.` : 'Leaderboards turned off.')],
+				embeds: [makeEmbed('success', 'Leaderboards', channel ? `Leaderboards posted in ${channel}, refreshed at every full hour.` : 'Leaderboards turned off.')],
 			});
 			return;
 		}

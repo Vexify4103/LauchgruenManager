@@ -1,5 +1,5 @@
 /**
- * Leaderboards (one set of messages, edited every hour) and weekly / monthly
+ * Leaderboards (one set of messages, edited at every full hour) and weekly / monthly
  * ranked recaps. Both read only what the tracker already stored
  * (lol_tracked_players, lol_lp_history), so they cost no Riot API calls.
  */
@@ -15,7 +15,6 @@ import { getTrackedPlayers, getTrackerSettings, updateTrackerSettings, type Stor
 const gamesLabel = (n: number) => `${n} ${n === 1 ? 'game' : 'games'}`;
 
 const TIMEZONE = 'Europe/Berlin';
-const LEADERBOARD_REFRESH_MS = 60 * 60 * 1000;
 const TOP = 10;
 const RECAP_TOP = 5;
 const MIN_WINRATE_GAMES = 20;
@@ -184,7 +183,7 @@ export async function buildLeaderboardEmbeds(now = new Date()): Promise<EmbedBui
 		board(`🎯 Best Solo/Duo win rate (min. ${MIN_WINRATE_GAMES} games)`, winrate),
 		board('⏱️ Most ranked games this season', seasonGames),
 	];
-	embeds[embeds.length - 1].setFooter({ text: `This week = since Monday 00:00 · Refreshed every hour · Last update` }).setTimestamp(now);
+	embeds[embeds.length - 1].setFooter({ text: `This week = since Monday 00:00 · Updates at every full hour · Last update` }).setTimestamp(now);
 	return embeds;
 }
 
@@ -264,7 +263,7 @@ export async function buildRecapEmbed(kind: 'week' | 'month', start: Date, end: 
 					.join('\n'),
 			}
 		)
-		.setFooter({ text: preview ? 'Updates every hour · the final recap posts Monday 00:05 · last update' : 'LauchManager' })
+		.setFooter({ text: preview ? 'Updates at every full hour · the final recap posts Monday 00:05 · last update' : 'LauchManager' })
 		.setTimestamp(end);
 }
 
@@ -323,23 +322,23 @@ async function doRefreshRecapPreview(client: Client): Promise<void> {
 	await updateTrackerSettings({ recapPreviewMessageId: msg.id });
 }
 
-let leaderboardTimer: NodeJS.Timeout | null = null;
+let started = false;
 const tasks: ScheduledTask[] = [];
 
 export function startRankings(client: Client): void {
-	if (leaderboardTimer) return;
+	if (started) return;
+	started = true;
 	const refresh = () => {
 		void refreshLeaderboards(client).catch((e) => console.warn('[leaderboard] refresh failed:', e));
 		void refreshRecapPreview(client).catch((e) => console.warn('[recap] preview refresh failed:', e));
 	};
-	leaderboardTimer = setInterval(refresh, LEADERBOARD_REFRESH_MS);
 	setTimeout(refresh, 60_000);
 
 	const run = (kind: 'week' | 'month') => () => void postRecap(client, kind).catch((e) => console.error(`[recap] ${kind} failed:`, e));
 	tasks.push(cron.schedule('5 0 * * 1', run('week'), { timezone: TIMEZONE, noOverlap: true, name: 'lol-weekly-recap' }));
 	tasks.push(cron.schedule('10 0 1 * *', run('month'), { timezone: TIMEZONE, noOverlap: true, name: 'lol-monthly-recap' }));
-	// The weekly boards reset at Monday 00:00; don't wait up to an hour for the next refresh.
-	tasks.push(cron.schedule('1 0 * * 1', refresh, { timezone: TIMEZONE, noOverlap: true, name: 'lol-leaderboard-new-week' }));
+	// At every full hour, so Monday 00:00 also starts the new week on the boards right away.
+	tasks.push(cron.schedule('0 * * * *', refresh, { timezone: TIMEZONE, noOverlap: true, name: 'lol-leaderboard-hourly' }));
 	// Catch up if the bot was offline when a recap was due (posts at most the last missed one).
 	setTimeout(() => {
 		run('week')();
