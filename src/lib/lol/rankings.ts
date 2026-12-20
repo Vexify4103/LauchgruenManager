@@ -338,6 +338,8 @@ export function startRankings(client: Client): void {
 	const run = (kind: 'week' | 'month') => () => void postRecap(client, kind).catch((e) => console.error(`[recap] ${kind} failed:`, e));
 	tasks.push(cron.schedule('5 0 * * 1', run('week'), { timezone: TIMEZONE, noOverlap: true, name: 'lol-weekly-recap' }));
 	tasks.push(cron.schedule('10 0 1 * *', run('month'), { timezone: TIMEZONE, noOverlap: true, name: 'lol-monthly-recap' }));
+	// The weekly boards reset at Monday 00:00; don't wait up to an hour for the next refresh.
+	tasks.push(cron.schedule('1 0 * * 1', refresh, { timezone: TIMEZONE, noOverlap: true, name: 'lol-leaderboard-new-week' }));
 	// Catch up if the bot was offline when a recap was due (posts at most the last missed one).
 	setTimeout(() => {
 		run('week')();
