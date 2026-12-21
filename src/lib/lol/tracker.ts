@@ -6,12 +6,14 @@
  *     feed embed for the newest match of that queue (2 more calls)
  *   - active game (1 call, only while the infopanel is set up)
  *
- * Then it refreshes the infopanel messages and the rank roles. A cycle takes
+ * Then it syncs the rank roles. The infopanel has its own clock: it is redrawn
+ * from the stored data every 10 minutes (:00, :10, :20 ...). A cycle takes
  * about as long as the Riot limiter allows; the next one starts
  * TRACKER_INTERVAL_SEC after the previous one started, or right after it ends
  * if it ran longer.
  */
 import { type Client, type Guild, type GuildTextBasedChannel, type Message } from 'discord.js';
+import cron from 'node-cron';
 import { config } from '../../config.js';
 import { getStaticData, type StaticData } from '../ddragon.js';
 import { logInfo } from '../logger.js';
@@ -37,6 +39,8 @@ import {
 	type TrackedPlayer,
 	type TrackerSettings,
 } from './store.js';
+
+const INFO_PANEL_EVERY_MIN = 10;
 
 const QUEUES: { queueType: string; queueId: number }[] = [
 	{ queueType: 'RANKED_SOLO_5x5', queueId: QUEUE_SOLO },
@@ -215,8 +219,17 @@ async function checkAccount(
 
 // ─── Infopanel ──────────────────────────────────────────────────────────────
 
-export async function refreshInfoPanel(client: Client, settings?: TrackerSettings): Promise<void> {
-	settings ??= await getTrackerSettings();
+let infoPanelQueue: Promise<void> = Promise.resolve();
+
+/** Serialized: the 10-minute refresh and a command must not both post a fresh panel. */
+export function refreshInfoPanel(client: Client): Promise<void> {
+	const run = infoPanelQueue.then(() => doRefreshInfoPanel(client));
+	infoPanelQueue = run.catch(() => undefined);
+	return run;
+}
+
+async function doRefreshInfoPanel(client: Client): Promise<void> {
+	const settings = await getTrackerSettings();
 	const channel = await textChannel(client, settings.infoChannelId);
 	if (!channel) return;
 	const data = await getStaticData();
@@ -250,7 +263,7 @@ export async function refreshInfoPanel(client: Client, settings?: TrackerSetting
 	if (rest.length) groups.push({ name: groups.length ? 'No Team' : 'Members', members: rest.sort(byScore) });
 
 	const embeds = buildInfoPanelEmbeds(data, groups, {
-		refreshedEveryMin: Math.max(1, Math.round(Math.max(config.trackerIntervalSec * 1000, lastCycle?.durationMs ?? 0) / 60000)),
+		refreshedEveryMin: INFO_PANEL_EVERY_MIN,
 		inGameCount: tracked.filter((p) => p.inGame).length,
 	});
 
@@ -410,7 +423,6 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 		}
 		authErrorLogged = false;
 
-		if (settings.infoChannelId) await refreshInfoPanel(client).catch((e) => console.warn('[tracker] infopanel:', e));
 		if (settings.rankRolesEnabled) await syncRankRoles(client).catch((e) => console.warn('[tracker] rank roles:', e));
 	} catch (error) {
 		console.error('[tracker] cycle failed:', error);
@@ -431,6 +443,12 @@ export function startTracker(client: Client): void {
 		timer = setTimeout(loop, wait);
 	};
 	timer = setTimeout(loop, 15_000);
+
+	const refreshPanel = async () => {
+		if (authErrorLogged) return; // tracking is paused; don't stamp old data as fresh
+		await refreshInfoPanel(client).catch((e) => console.warn('[tracker] infopanel:', e));
+	};
+	cron.schedule(`*/${INFO_PANEL_EVERY_MIN} * * * *`, refreshPanel, { timezone: 'Europe/Berlin', noOverlap: true, name: 'lol-infopanel' });
 }
 
 /** Applies an opt-out right away instead of waiting for the next cycle. */
@@ -444,5 +462,5 @@ export async function applyOptOut(client: Client, discordId: string): Promise<vo
 		const held = roleIds.filter((id) => member?.roles.cache.has(id));
 		if (member && held.length) await member.roles.remove(held, 'LauchManager: LoL tracking turned off').catch(() => null);
 	}
-	if (settings.infoChannelId) await refreshInfoPanel(client, settings).catch((e) => console.warn('[tracker] infopanel:', e));
+	if (settings.infoChannelId) await refreshInfoPanel(client).catch((e) => console.warn('[tracker] infopanel:', e));
 }

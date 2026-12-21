@@ -199,7 +199,7 @@ export function buildInfoPanelEmbeds(data: StaticData, groups: PanelGroup[], met
 		if (i === 0) embed.setTitle('📋 Information Panel');
 		if (i === pages.length - 1) {
 			embed
-				.setFooter({ text: `${all.length} tracked · ${meta.inGameCount} in game · ▲▼ = LP change in the last 24 h · refreshed about every ${meta.refreshedEveryMin} min` })
+				.setFooter({ text: `${all.length} tracked · ${meta.inGameCount} in game · ▲▼ = LP change in the last 24 h · updates every ${meta.refreshedEveryMin} min` })
 				.setTimestamp(new Date());
 		}
 		return embed;

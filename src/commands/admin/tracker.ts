@@ -104,6 +104,7 @@ const trackerCommand: BotCommand = {
 					}
 				}
 				await updateTrackerSettings({ infoChannelId: channel?.id ?? null, infoMessageIds: [] });
+				if (channel) await refreshInfoPanel(client).catch((e) => console.warn('[tracker] infopanel:', e));
 			}
 			const label = sub === 'feed' ? 'LP feed' : 'Infopanel';
 			await interaction.editReply({
@@ -112,7 +113,7 @@ const trackerCommand: BotCommand = {
 						'success',
 						label,
 						channel
-							? `${label} posts in ${channel}. ${sub === 'feed' ? 'The first cycle only records current ranks; posts start with the next ranked game.' : 'The panel appears after the next cycle (use `/tracker run`).'}`
+							? `${label} posts in ${channel}. ${sub === 'feed' ? 'The first cycle only records current ranks; posts start with the next ranked game.' : 'It updates every 10 minutes (:00, :10, :20 …).'}`
 							: `${label} turned off.`
 					),
 				],
@@ -225,6 +226,7 @@ Check the bot's permissions there; it retries at the next full hour.`
 				return;
 			}
 			await runTrackerCycle(client);
+			await refreshInfoPanel(client).catch((e) => console.warn('[tracker] infopanel:', e));
 			const s = getTrackerStatus().lastCycle;
 			await interaction.editReply({
 				embeds: [

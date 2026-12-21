@@ -66,7 +66,7 @@ Every Riot account linked on the website (`verified_riot_accounts`) is tracked. 
 | Command | Options | Description |
 | ------- | ------- | ----------- |
 | `/tracker feed` | `channel`, `mode` (opt) | `highlights` (default): only rank ups/downs, placements, streaks of 3/5/7/10+, pentas/quadras, 15+ kills, perfect games (0 deaths, 20+ kills + assists). `all`: every game. Post-game LP messages (LP +/-, rank, champion, KDA, KP, CS, level, duration, item build). Empty = off |
-| `/tracker infopanel` | `channel` (opt) | Live panel: members grouped by tournament team, rank, last LP change, who is in game. Empty = off |
+| `/tracker infopanel` | `channel` (opt) | Live panel: members grouped by tournament team, rank, last LP change, who is in game. Updates every 10 minutes (:00, :10, …). Empty = off |
 | `/tracker rankroles` | `enabled` (req) | Creates Iron … Challenger roles and keeps each linked member on their highest rank |
 | `/tracker leaderboard` | `channel` (opt) | 8 leaderboards (Solo/Flex rank, LP gained/lost this week, games this week, win streaks, win rate, season games), edited at every full hour |
 | `/tracker recap` | `channel`, `preview` (opt) | Weekly (Mon 00:05) and monthly (1st 00:10, Berlin) recap: top/worst performers, games, promotions. `preview` shows the running period privately |
