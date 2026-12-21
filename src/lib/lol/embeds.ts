@@ -121,10 +121,30 @@ function shortRank(e: StoredEntry): string {
 	return isApex(e.tier) ? `${e.leaguePoints} LP` : `${DIVISION_NUMBER[e.rank] ?? e.rank} · ${e.leaguePoints} LP`;
 }
 
-function inGameLine(data: StaticData, m: PanelMember): string {
+const TIER_SHORT: Record<string, string> = {
+	IRON: 'I',
+	BRONZE: 'B',
+	SILVER: 'S',
+	GOLD: 'G',
+	PLATINUM: 'P',
+	EMERALD: 'E',
+	DIAMOND: 'D',
+	MASTER: 'M',
+	GRANDMASTER: 'GM',
+	CHALLENGER: 'C',
+};
+
+/** "D4 97 LP" / "M 825 LP": text only, a rank emoji would cost 30 characters per line. */
+function rankTag(m: PanelMember): string {
+	const e = mainEntry(m);
+	if (!e) return 'Unranked';
+	return `${TIER_SHORT[e.tier] ?? e.tier}${isApex(e.tier) ? '' : (DIVISION_NUMBER[e.rank] ?? e.rank)} ${e.leaguePoints} LP${m.solo?.tier ? '' : ' (Flex)'}${recentChange(m)}`;
+}
+
+function inGameLine(data: StaticData, m: PanelMember, withRank: boolean): string {
 	const g = m.inGame!;
 	const mins = Math.max(0, Math.round((Date.now() - g.startedAt) / 60000));
-	return `<@${m.discordId}> · ${championEmoji(data, g.championId)} ${queueName(g.queueId)} · ${mins} min${m.liveUrl ? ` · [🟣 **LIVE**](${m.liveUrl})` : ''}`;
+	return `<@${m.discordId}>${withRank ? ` ${rankTag(m)}` : ''} · ${championEmoji(data, g.championId)} ${queueName(g.queueId).replace(/^Ranked /, '')} · ${mins} min${m.liveUrl ? ` · [🟣 **LIVE**](${m.liveUrl})` : ''}`;
 }
 
 function memberLine(m: PanelMember, withTier: boolean): string {
@@ -175,30 +195,31 @@ function tierSections(members: PanelMember[]): string[] {
 		lines.push(...inTier.map((m) => memberLine(m, false)));
 	}
 	const unranked = members.filter((m) => !mainEntry(m));
-	if (unranked.length) lines.push(`${rankEmoji(null)} **Unranked** · ${unranked.length}`, unranked.map((m) => `<@${m.discordId}>${m.inGame ? ' 🔴' : ''}`).join(' '));
+	if (unranked.length) lines.push(`${rankEmoji(null)} **Unranked** · ${unranked.length}`, unranked.map((m) => `<@${m.discordId}>`).join(' '));
 	return lines;
 }
 
 /**
- * Compact panel: who is in game on top, then everyone by tier (or by team
- * while a tournament has teams). One embed if it fits, else the in-game list
+ * Compact panel: who is in game on top with their rank, then everyone else by
+ * tier. While a tournament has teams, the teams are listed in full instead. One embed if it fits, else the in-game list
  * gets its own embed and the member list is split at the description limit;
  * pack them into messages with packEmbedsIntoMessages.
  */
 export function buildInfoPanelEmbeds(data: StaticData, groups: PanelGroup[], meta: { refreshedEveryMin: number; inGameCount: number }): EmbedBuilder[] {
 	const all = groups.flatMap((g) => g.members);
+	const teams = groups.filter((g) => g.members.length);
+	const byTeam = teams.length > 1;
 	const playing = all.filter((m) => m.inGame);
-	const inGame = playing.length ? [`🔴 **In game now** · ${playing.length}`, ...playing.map((m) => inGameLine(data, m)), ''] : [];
+	const inGame = playing.length ? [`🔴 **In game now** · ${playing.length}`, ...playing.map((m) => inGameLine(data, m, !byTeam)), ''] : [];
 	const lines: string[] = [];
 
-	const teams = groups.filter((g) => g.members.length);
-	if (teams.length > 1) {
+	if (byTeam) {
 		for (const g of teams) {
 			const avg = avgRank(g.members);
 			lines.push(`**${g.name}**${avg ? ` · Avg ${avg}` : ''}`, ...g.members.map((m) => memberLine(m, true)), '');
 		}
 	} else {
-		lines.push(...tierSections(all));
+		lines.push(...tierSections(all.filter((m) => !m.inGame)));
 	}
 
 	const whole = [...inGame, ...lines];
