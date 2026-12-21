@@ -27,10 +27,12 @@ export function buildLine(data: StaticData, p: RiotMatchParticipant): string {
 }
 
 /** Button ids carry the participant slot (0-9), not the puuid: custom ids max out at 100 chars. */
-export function matchStatsButton(matchId: string, slot: number): ActionRowBuilder<ButtonBuilder> {
-	return new ActionRowBuilder<ButtonBuilder>().addComponents(
+export function feedButtons(matchId: string, slot: number, liveUrl?: string): ActionRowBuilder<ButtonBuilder> {
+	const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
 		new ButtonBuilder().setCustomId(`lol:mh:${matchId}:${slot}:overview`).setLabel('See match stats').setStyle(ButtonStyle.Secondary).setEmoji('📊')
 	);
+	if (liveUrl) row.addComponents(new ButtonBuilder().setURL(liveUrl).setLabel('Watch live on Twitch').setStyle(ButtonStyle.Link).setEmoji('🟣'));
+	return row;
 }
 
 // ─── LP feed ────────────────────────────────────────────────────────────────
@@ -94,6 +96,8 @@ export type PanelMember = {
 	flex: StoredEntry | null;
 	lastChange: LpChange | null;
 	inGame: { queueId: number; championId: number; startedAt: number } | null;
+	/** Twitch channel, only while live and allowed by the member. */
+	liveUrl?: string;
 };
 
 export type PanelGroup = { name: string; members: PanelMember[] };
@@ -120,7 +124,7 @@ function shortRank(e: StoredEntry): string {
 function inGameLine(data: StaticData, m: PanelMember): string {
 	const g = m.inGame!;
 	const mins = Math.max(0, Math.round((Date.now() - g.startedAt) / 60000));
-	return `<@${m.discordId}> · ${championEmoji(data, g.championId)} ${queueName(g.queueId)} · ${mins} min`;
+	return `<@${m.discordId}> · ${championEmoji(data, g.championId)} ${queueName(g.queueId)} · ${mins} min${m.liveUrl ? ` · [🟣 **LIVE**](${m.liveUrl})` : ''}`;
 }
 
 function memberLine(m: PanelMember, withTier: boolean): string {

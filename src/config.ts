@@ -35,6 +35,9 @@ export const config = {
 	riotTrackerRateLong: getInt('RIOT_TRACKER_RATE_PER_2MIN', 90),
 	/** Seconds between two tracker cycles (each cycle checks every linked account once). */
 	trackerIntervalSec: getInt('TRACKER_INTERVAL_SEC', 180),
+	/** Twitch app for live links in the infopanel and LP feed; off while empty. */
+	twitchClientId: process.env.TWITCH_CLIENT_ID?.trim() || null,
+	twitchClientSecret: process.env.TWITCH_CLIENT_SECRET?.trim() || null,
 	autoscanEnabled: getBool('AUTOSCAN_ENABLED', false),
 	autoscanIntervalSec: getInt('AUTOSCAN_INTERVAL_SEC', 120),
 	autoscanMinPlayersPerTeam: getInt('AUTOSCAN_MIN_PLAYERS_PER_TEAM', 5),

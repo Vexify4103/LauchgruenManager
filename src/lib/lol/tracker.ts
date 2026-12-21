@@ -20,11 +20,12 @@ import { logInfo } from '../logger.js';
 import { RiotApiError } from '../riot.js';
 import { QUEUE_FLEX, QUEUE_SOLO, TIER_ORDER, getActiveGame, getLeagueEntries, getMatchIds, rankScore, tierLabel, type LeagueEntry } from '../riotTracker.js';
 import { loadStorageFresh } from '../storage.js';
+import { getLiveChannels } from '../twitch.js';
 import { listVerifiedAccounts, type VerifiedRiotAccount } from '../verifiedAccounts.js';
 import { isOptedOut, listOptedOutIds, purgeTrackingData } from './optout.js';
 import { trackerPuuid } from './puuidMap.js';
 import { feedHighlights, nextStreak } from './highlights.js';
-import { buildInfoPanelEmbeds, buildLpFeedEmbed, matchStatsButton, packEmbedsIntoMessages, type PanelGroup, type PanelMember } from './embeds.js';
+import { buildInfoPanelEmbeds, buildLpFeedEmbed, feedButtons, packEmbedsIntoMessages, type PanelGroup, type PanelMember } from './embeds.js';
 import { getMatchCached, isRemake, participantOf } from './matches.js';
 import {
 	getTrackedPlayers,
@@ -201,7 +202,8 @@ async function checkAccount(
 					avatarUrl: member?.displayAvatarURL(),
 					highlights,
 				});
-				await channel.send({ embeds: [embed], components: [matchStatsButton(change.matchId, match.info.participants.indexOf(me))] });
+				const liveUrl = (await getLiveChannels([account.discordId])).get(account.discordId);
+				await channel.send({ embeds: [embed], components: [feedButtons(change.matchId, match.info.participants.indexOf(me), liveUrl)] });
 				posted++;
 			} catch (error) {
 				console.warn(`[tracker] LP feed post for ${account.riotId} failed:`, error instanceof Error ? error.message : error);
@@ -235,6 +237,7 @@ async function doRefreshInfoPanel(client: Client): Promise<void> {
 	const data = await getStaticData();
 	const [allTracked, storage, optedOut] = await Promise.all([getTrackedPlayers(), loadStorageFresh(), listOptedOutIds()]);
 	const tracked = allTracked.filter((p) => !optedOut.has(p.discordId));
+	const live = await getLiveChannels(tracked.filter((p) => p.inGame).map((p) => p.discordId));
 
 	const toMember = (p: TrackedPlayer): PanelMember => ({
 		discordId: p.discordId,
@@ -244,6 +247,7 @@ async function doRefreshInfoPanel(client: Client): Promise<void> {
 		flex: p.entries['RANKED_FLEX_SR'] ?? null,
 		lastChange: p.lastChange,
 		inGame: p.inGame,
+		liveUrl: live.get(p.discordId),
 	});
 	const score = (m: PanelMember) => {
 		const e = m.solo ?? m.flex;
