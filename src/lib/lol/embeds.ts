@@ -148,6 +148,23 @@ function avgRank(members: PanelMember[]): string | null {
 	return `${tier.charAt(0)}${tier.slice(1).toLowerCase()} ${4 - (avg % 4)}`;
 }
 
+const MAX_DESCRIPTION = 4096; // Discord's limit for one embed description
+
+/** Joins lines into texts that each fit one embed description. */
+function splitPages(lines: string[]): string[] {
+	const pages: string[] = [];
+	let current = '';
+	for (const line of lines) {
+		if (current.length + line.length + 1 > MAX_DESCRIPTION) {
+			pages.push(current);
+			current = '';
+		}
+		current += (current ? '\n' : '') + line;
+	}
+	if (current.trim()) pages.push(current);
+	return pages;
+}
+
 /** Members sorted into tier sections, unranked collapsed into one line. */
 function tierSections(members: PanelMember[]): string[] {
 	const lines: string[] = [];
@@ -164,17 +181,15 @@ function tierSections(members: PanelMember[]): string[] {
 
 /**
  * Compact panel: who is in game on top, then everyone by tier (or by team
- * while a tournament has teams). Returns embeds of at most ~3900 characters;
+ * while a tournament has teams). One embed if it fits, else the in-game list
+ * gets its own embed and the member list is split at the description limit;
  * pack them into messages with packEmbedsIntoMessages.
  */
 export function buildInfoPanelEmbeds(data: StaticData, groups: PanelGroup[], meta: { refreshedEveryMin: number; inGameCount: number }): EmbedBuilder[] {
 	const all = groups.flatMap((g) => g.members);
-	const lines: string[] = [];
-
 	const playing = all.filter((m) => m.inGame);
-	if (playing.length) {
-		lines.push(`🔴 **In game now** · ${playing.length}`, ...playing.map((m) => inGameLine(data, m)), '');
-	}
+	const inGame = playing.length ? [`🔴 **In game now** · ${playing.length}`, ...playing.map((m) => inGameLine(data, m)), ''] : [];
+	const lines: string[] = [];
 
 	const teams = groups.filter((g) => g.members.length);
 	if (teams.length > 1) {
@@ -186,16 +201,8 @@ export function buildInfoPanelEmbeds(data: StaticData, groups: PanelGroup[], met
 		lines.push(...tierSections(all));
 	}
 
-	const pages: string[] = [];
-	let current = '';
-	for (const line of lines) {
-		if (current.length + line.length + 1 > 3900) {
-			pages.push(current);
-			current = '';
-		}
-		current += (current ? '\n' : '') + line;
-	}
-	if (current.trim()) pages.push(current);
+	const whole = [...inGame, ...lines];
+	const pages = whole.join('\n').length <= MAX_DESCRIPTION ? splitPages(whole) : [...splitPages(inGame), ...splitPages(lines)];
 	if (!pages.length) pages.push('*No linked accounts yet.*');
 
 	return pages.map((text, i) => {

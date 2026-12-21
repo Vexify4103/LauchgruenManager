@@ -60,7 +60,7 @@ export async function getLiveChannels(discordIds: string[]): Promise<Map<string,
 		for (let i = 0; i < twitchIds.length; i += MAX_IDS_PER_CALL) {
 			for (const stream of await liveStreams(twitchIds.slice(i, i + MAX_IDS_PER_CALL))) {
 				const discordId = discordIdByTwitchId.get(stream.user_id);
-				if (discordId) live.set(discordId, `https://www.twitch.tv/${stream.user_login}`);
+				if (discordId) live.set(discordId, `https://twitch.tv/${stream.user_login}`);
 			}
 		}
 	} catch (error) {
