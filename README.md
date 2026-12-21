@@ -73,12 +73,13 @@ Every Riot account linked on the website (`verified_riot_accounts`) is tracked. 
 | `/tracker status` / `run` / `reloademojis` | — | Show state, run one cycle now, reload emojis after an upload |
 | `/tracking off` / `on` / `status` | — | Anyone: stop or resume tracking of their own account (also a switch on the website account page). Off deletes stored LP history, removes the rank role and blocks @mention lookups by others |
 | `/profile` | `member` / `riotid` (opt) | Ranks, top mastery champions, recent games, live game |
+| `/champion` | `name` (req) | Server ranking for one champion: top 10 linked players by mastery points, level and last played, plus your own place. Mastery is refreshed once a day per player |
 | `/matchhistory` | `member` / `riotid` / `game` / `queue` / `matchid` (opt) | Both teams side by side: champions, spells, runes, KDA; buttons for items and damage |
 | `/teamanalysis` | `top` `jungle` `mid` `adc` `support` (Riot IDs), `games` | Champion pools, win rates, mastery and ban recommendations |
 
 **Emojis.** Champion, item, spell, rune, rank and position icons are application emojis. `pnpm emojis:upload` downloads them from Data Dragon / CommunityDragon into `data/emojis/` (128x128 PNG) and uploads the missing ones with the bot token. Run it after every patch, then `/tracker reloademojis`.
 
-**Riot rate limit.** The tracker uses `RIOT_API_KEY_TRACKER` (falls back to `RIOT_API_KEY`) behind a limiter for personal-key limits (20/s, 100/2 min). Each cycle costs 1 call per account (+1 while the infopanel is on, +2 per new ranked game), so ~100 accounts take ~2-5 minutes per cycle. Use a separate key so the tournament autoscan keeps its own budget. Riot encrypts PUUIDs per app, so the tracker looks each linked account up again by Riot ID with its own key once (cached in `lol_puuid_map`); players who renamed their Riot ID are skipped until they re-verify on the website.
+**Riot rate limit.** The tracker uses `RIOT_API_KEY_TRACKER` (falls back to `RIOT_API_KEY`) behind a limiter for personal-key limits (20/s, 100/2 min). Each cycle costs 1 call per account (+1 while the infopanel is on, +2 per new ranked game, +1 once a day for champion masteries), so ~100 accounts take ~2-5 minutes per cycle. Use a separate key so the tournament autoscan keeps its own budget. Riot encrypts PUUIDs per app, so the tracker looks each linked account up again by Riot ID with its own key once (cached in `lol_puuid_map`); players who renamed their Riot ID are skipped until they re-verify on the website.
 
 ### Logs
 

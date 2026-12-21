@@ -5,6 +5,7 @@
  *   - league entries (1 call): more ranked games than last time -> post an LP
  *     feed embed for the newest match of that queue (2 more calls)
  *   - active game (1 call, only while the infopanel is set up)
+ *   - champion masteries (1 call, once a day) for /champion
  *
  * Then it syncs the rank roles. The infopanel has its own clock: it is redrawn
  * from the stored data every 10 minutes (:00, :10, :20 ...). A cycle takes
@@ -24,6 +25,7 @@ import { getLiveChannels } from '../twitch.js';
 import { listVerifiedAccounts, type VerifiedRiotAccount } from '../verifiedAccounts.js';
 import { isOptedOut, listOptedOutIds, purgeTrackingData } from './optout.js';
 import { trackerPuuid } from './puuidMap.js';
+import { freshMasteryPuuids, refreshMasteries } from './mastery.js';
 import { cleanupInactive } from './retention.js';
 import { feedHighlights, nextStreak } from './highlights.js';
 import { buildInfoPanelEmbeds, buildLpFeedEmbed, feedButtons, packEmbedsIntoMessages, type PanelGroup, type PanelMember } from './embeds.js';
@@ -406,6 +408,7 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 				.catch((e) => console.warn('[tracker] cleanup failed:', e));
 		}
 		const previous = new Map((await getTrackedPlayers()).map((p) => [p._id, p]));
+		const masteriesLoaded = await freshMasteryPuuids();
 
 		for (const linkedAccount of accounts) {
 			try {
@@ -425,6 +428,9 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 				await saveTrackedPlayer(result.player);
 				checked++;
 				posted += result.posted;
+				// A failed refresh is retried next cycle and must not count as a tracking error.
+				if (!masteriesLoaded.has(puuid))
+					await refreshMasteries(puuid, account.discordId).catch((e) => console.warn(`[tracker] masteries of ${account.riotId}:`, e instanceof Error ? e.message : e));
 			} catch (error) {
 				errors++;
 				if (error instanceof RiotApiError && (error.status === 401 || error.status === 403)) {

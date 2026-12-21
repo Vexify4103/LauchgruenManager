@@ -41,5 +41,6 @@ export async function purgeTrackingData(discordIds: string[]): Promise<void> {
 	await Promise.all([
 		db.collection('lol_tracked_players').deleteMany({ discordId: { $in: discordIds } }),
 		db.collection('lol_lp_history').deleteMany({ discordId: { $in: discordIds } }),
+		db.collection('lol_masteries').deleteMany({ discordId: { $in: discordIds } }),
 	]);
 }

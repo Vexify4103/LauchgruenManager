@@ -1,10 +1,11 @@
 /** Embeds for the LoL features: LP feed, infopanel, profile, scoreboard, team analysis. */
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
 import type { RiotMatch, RiotMatchParticipant } from '../../types.js';
-import { championIconUrl, profileIconUrl, type StaticData } from '../ddragon.js';
+import { championIconUrl, profileIconUrl, type Champion, type StaticData } from '../ddragon.js';
 import { championEmoji, itemEmoji, positionEmoji, rankEmoji, runeEmoji, spellEmoji } from '../emojis.js';
 import { formatRank, isApex, queueName, queueTypeLabel, rankScore, type LeagueEntry, type Mastery } from '../riotTracker.js';
 import { cs, formatDuration, formatNumber, itemsOf, keystoneOf, killParticipation, isRemake, playerName, secondaryTreeOf, teamPlayers } from './matches.js';
+import type { ChampionRankingEntry } from './mastery.js';
 import type { LpChange, StoredEntry } from './store.js';
 
 export const COLOR_WIN = 0x2ecc71;
@@ -339,6 +340,35 @@ function relativeAgo(ts: number): string {
 	const hours = Math.round(mins / 60);
 	if (hours < 48) return `${hours}h ago`;
 	return `${Math.round(hours / 24)}d ago`;
+}
+
+// ─── Champion ranking ───────────────────────────────────────────────────────
+
+const CHAMPION_TOP = 10;
+
+export function buildChampionRankingEmbed(opts: {
+	data: StaticData;
+	champion: Champion;
+	entries: ChampionRankingEntry[];
+	callerId: string;
+	loaded: number;
+	tracked: number;
+}): EmbedBuilder {
+	const { data, champion, entries } = opts;
+	const line = (e: ChampionRankingEntry, i: number) =>
+		`${['🥇', '🥈', '🥉'][i] ?? `\`${String(i + 1).padStart(2)}.\``} <@${e.discordId}> · **${e.points.toLocaleString('en-US')}** · Lvl ${e.level} · <t:${Math.floor(e.lastPlayed / 1000)}:R>`;
+	const lines = entries.slice(0, CHAMPION_TOP).map(line);
+	const own = entries.findIndex((e) => e.discordId === opts.callerId);
+	if (own >= CHAMPION_TOP) lines.push('', line(entries[own], own));
+
+	const footer = [`${entries.length} of ${opts.loaded} linked players have played ${champion.name}`, 'Mastery updates once a day'];
+	if (opts.loaded < opts.tracked) footer.push(`still loading ${opts.tracked - opts.loaded} players`);
+	return new EmbedBuilder()
+		.setColor(COLOR_NEUTRAL)
+		.setTitle(`Top ${champion.name} players on this server`)
+		.setThumbnail(championIconUrl(data.version, champion.id))
+		.setDescription(lines.join('\n') || (opts.loaded ? `*Nobody here has played ${champion.name} yet.*` : '*Mastery data is still loading. Try again in a few minutes.*'))
+		.setFooter({ text: footer.join(' · ') });
 }
 
 // ─── Match scoreboard ───────────────────────────────────────────────────────

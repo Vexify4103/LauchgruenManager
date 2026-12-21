@@ -118,6 +118,9 @@ export const getSummoner = (puuid: string, p: Priority = 'high') => get<Summoner
 export const getTopMasteries = (puuid: string, count: number, p: Priority = 'high') =>
 	get<Mastery[]>(`${platform()}/lol/champion-mastery/v4/champion-masteries/by-puuid/${encodeURIComponent(puuid)}/top?count=${count}`, p).then((r) => r ?? []);
 
+export const getAllMasteries = (puuid: string, p: Priority = 'low') =>
+	get<Mastery[]>(`${platform()}/lol/champion-mastery/v4/champion-masteries/by-puuid/${encodeURIComponent(puuid)}`, p).then((r) => r ?? []);
+
 export const getAccountByPuuid = (puuid: string, p: Priority = 'high') => get<RiotAccountInfo>(`${region()}/riot/account/v1/accounts/by-puuid/${encodeURIComponent(puuid)}`, p);
 
 export const getAccountByRiotId = (gameName: string, tagLine: string, p: Priority = 'high') =>

@@ -4,6 +4,7 @@
  *   lol_tracker_settings  one doc (_id "main"): channels, panel message ids, rank roles
  *   lol_tracked_players   one doc per puuid: last league entries, in-game state, last LP change
  *   lol_lp_history        one doc per detected LP change (for recaps later)
+ *   lol_masteries         one doc per puuid, see mastery.ts; removed together with the tracked player
  */
 import { getDb } from '../mongo.js';
 import type { FeedMode } from './highlights.js';
@@ -92,6 +93,7 @@ export async function updateTrackerSettings(patch: Partial<TrackerSettings>): Pr
 }
 
 const players = async () => (await getDb()).collection<TrackedPlayer>('lol_tracked_players');
+const masteries = async () => (await getDb()).collection<{ _id: string; discordId: string }>('lol_masteries');
 
 export async function getTrackedPlayers(): Promise<TrackedPlayer[]> {
 	return (await players()).find({}).toArray();
@@ -108,12 +110,15 @@ export async function saveTrackedPlayer(player: TrackedPlayer): Promise<void> {
 /** Removes tracked players whose Discord member is no longer linked (or opted out). */
 export async function removeTrackedPlayersNotIn(discordIds: string[]): Promise<number> {
 	const res = await (await players()).deleteMany({ discordId: { $nin: discordIds } });
+	await (await masteries()).deleteMany({ discordId: { $nin: discordIds } });
 	return res.deletedCount;
 }
 
 /** Removes a member's tracked docs under any other PUUID (tracker key changed or account unresolvable). */
 export async function removeTrackedPlayersOfMemberExcept(discordId: string, keepPuuid: string | null): Promise<void> {
-	await (await players()).deleteMany(keepPuuid ? { discordId, _id: { $ne: keepPuuid } } : { discordId });
+	const filter = keepPuuid ? { discordId, _id: { $ne: keepPuuid } } : { discordId };
+	await (await players()).deleteMany(filter);
+	await (await masteries()).deleteMany(filter);
 }
 
 export async function recordLpChange(puuid: string, discordId: string, change: LpChange): Promise<void> {
