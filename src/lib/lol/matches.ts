@@ -2,7 +2,7 @@
 import type { RiotMatch, RiotMatchParticipant } from '../../types.js';
 import { getMatch, type Priority } from '../riotTracker.js';
 
-const CACHE_SIZE = 400;
+const CACHE_SIZE = 100; // about 90 KB of memory per match
 const cache = new Map<string, RiotMatch>();
 
 export async function getMatchCached(matchId: string, priority: Priority = 'high'): Promise<RiotMatch> {

@@ -32,15 +32,23 @@ function splitRiotId(account: LinkedAccount): { gameName: string; tagLine: strin
 	return i > 0 ? { gameName: account.riotId.slice(0, i), tagLine: account.riotId.slice(i + 1) } : null;
 }
 
+/** Every cached lookup of the current key by Discord id, so a tracker cycle reads the map once. */
+export async function loadPuuidMap(): Promise<Map<string, MapDoc>> {
+	const prefix = `${keyFingerprint}:`;
+	const docs = await (await col()).find({ _id: { $gte: prefix, $lt: `${keyFingerprint};` } }).toArray(); // ";" follows ":"
+	return new Map(docs.map((d) => [d._id.slice(prefix.length), d]));
+}
+
 /**
  * PUUID usable with the tracker key, or null when the Riot ID cannot be found.
  * Cached; a cached entry is reused while the website still has the same
- * account linked (same website PUUID and Riot ID).
+ * account linked (same website PUUID and Riot ID). Pass `loaded` from
+ * loadPuuidMap to skip the database read.
  */
-export async function trackerPuuid(account: LinkedAccount, priority: Priority = 'low'): Promise<string | null> {
+export async function trackerPuuid(account: LinkedAccount, priority: Priority = 'low', loaded?: Map<string, MapDoc>): Promise<string | null> {
 	const id = `${keyFingerprint}:${account.discordId}`;
 	const c = await col();
-	const cached = await c.findOne({ _id: id });
+	const cached = loaded ? loaded.get(account.discordId) : await c.findOne({ _id: id });
 	if (cached && cached.websitePuuid === account.puuid && cached.riotId === account.riotId) {
 		if (cached.puuid) return cached.puuid;
 		if (Date.now() - Date.parse(cached.resolvedAt) < RETRY_NOT_FOUND_MS) return null;

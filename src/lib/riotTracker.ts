@@ -62,9 +62,19 @@ function slot(priority: 'high' | 'low'): Promise<void> {
 export type Priority = 'high' | 'low';
 
 async function get<T>(url: string, priority: Priority, allow404 = false): Promise<T | null> {
+	let networkRetried = false;
 	for (let attempt = 0; attempt < 3; attempt++) {
 		await slot(priority);
-		const res = await fetch(url, { headers: { 'X-Riot-Token': config.riotTrackerKey }, signal: AbortSignal.timeout(15_000) });
+		let res: Response;
+		try {
+			res = await fetch(url, { headers: { 'X-Riot-Token': config.riotTrackerKey }, signal: AbortSignal.timeout(15_000) });
+		} catch (error) {
+			// Dropped connection or timeout. One retry only: when Riot is down, a cycle must not hang for an hour.
+			if (networkRetried) throw error;
+			networkRetried = true;
+			await new Promise((r) => setTimeout(r, 1_500));
+			continue;
+		}
 		if (res.status === 404 && allow404) return null;
 		if (res.status === 429 || res.status >= 500) {
 			const retryAfter = Number(res.headers.get('retry-after'));

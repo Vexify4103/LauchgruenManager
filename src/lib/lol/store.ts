@@ -59,6 +59,13 @@ export type TrackedPlayer = {
 	pendingAttempts?: Record<string, number>;
 	/** Current streak per queue type: +n wins or -n losses in a row. */
 	streaks?: Record<string, number>;
+	/** Last rank check with nothing left pending. A match that ended well before it is not news. */
+	rankCheckedAt?: string;
+	/** Next hourly rank check, see rankChecks.ts. */
+	rankDueAt?: string;
+	/** A ranked game just ended: check the rank every cycle until then. */
+	rankWatchUntil?: string | null;
+	/** Last time anything in this doc changed. */
 	updatedAt: string;
 };
 
@@ -117,8 +124,16 @@ export async function removeTrackedPlayersNotIn(discordIds: string[]): Promise<n
 /** Removes a member's tracked docs under any other PUUID (tracker key changed or account unresolvable). */
 export async function removeTrackedPlayersOfMemberExcept(discordId: string, keepPuuid: string | null): Promise<void> {
 	const filter = keepPuuid ? { discordId, _id: { $ne: keepPuuid } } : { discordId };
-	await (await players()).deleteMany(filter);
+	// Players last: the tracker only calls this again while an old player doc exists.
 	await (await masteries()).deleteMany(filter);
+	await (await players()).deleteMany(filter);
+}
+
+/** Safe to run on every start; existing indexes are left alone. */
+export async function ensureTrackerIndexes(): Promise<void> {
+	const history = (await getDb()).collection('lol_lp_history');
+	await history.createIndex({ at: 1 });
+	await history.createIndex({ discordId: 1 });
 }
 
 export async function recordLpChange(puuid: string, discordId: string, change: LpChange): Promise<void> {

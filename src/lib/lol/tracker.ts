@@ -2,9 +2,11 @@
  * Background LoL tracker. Every cycle it checks each Riot account linked on
  * the website (verified_riot_accounts) once:
  *
- *   - league entries (1 call): more ranked games than last time -> post an LP
- *     feed embed for the newest match of that queue (2 more calls)
  *   - active game (1 call, only while the infopanel is set up)
+ *   - league entries (1 call, only after a ranked game and once an hour, see
+ *     rankChecks.ts; every cycle while the infopanel is off): more ranked games
+ *     than last time -> post an LP feed embed for the newest match of that
+ *     queue (2 more calls)
  *   - champion masteries (1 call, once a day) for /champion
  *
  * Then it syncs the rank roles. The infopanel has its own clock: it is redrawn
@@ -13,6 +15,7 @@
  * TRACKER_INTERVAL_SEC after the previous one started, or right after it ends
  * if it ran longer.
  */
+import { isDeepStrictEqual } from 'node:util';
 import { type Client, type Guild, type GuildTextBasedChannel, type Message } from 'discord.js';
 import cron from 'node-cron';
 import { config } from '../../config.js';
@@ -24,13 +27,15 @@ import { loadStorageFresh } from '../storage.js';
 import { getLiveChannels } from '../twitch.js';
 import { listVerifiedAccounts, type VerifiedRiotAccount } from '../verifiedAccounts.js';
 import { isOptedOut, listOptedOutIds, purgeTrackingData } from './optout.js';
-import { trackerPuuid } from './puuidMap.js';
+import { loadPuuidMap, trackerPuuid } from './puuidMap.js';
+import { isRankCheckDue, nextSafetyCheck, rankWatchEnd, rankedGameEnded } from './rankChecks.js';
 import { freshMasteryPuuids, refreshMasteries } from './mastery.js';
 import { cleanupInactive } from './retention.js';
 import { feedHighlights, nextStreak } from './highlights.js';
 import { buildInfoPanelEmbeds, buildLpFeedEmbed, feedButtons, packEmbedsIntoMessages, type PanelGroup, type PanelMember } from './embeds.js';
 import { getMatchCached, isRemake, participantOf } from './matches.js';
 import {
+	ensureTrackerIndexes,
 	getTrackedPlayers,
 	getTrackerSettings,
 	recordLpChange,
@@ -73,7 +78,7 @@ const MAX_MATCH_WAIT_CYCLES = 5;
 let timer: NodeJS.Timeout | null = null;
 let running = false;
 let lastCleanupAt = 0;
-let lastCycle: { startedAt: number; durationMs: number; checked: number; posted: number; errors: number; unresolved: number } | null = null;
+let lastCycle: { startedAt: number; durationMs: number; checked: number; posted: number; errors: number; unresolved: number; rankChecks: number } | null = null;
 let authErrorLogged = false;
 
 export function isTrackerRunning(): boolean {
@@ -102,7 +107,7 @@ async function checkAccount(
 	settings: TrackerSettings,
 	account: VerifiedRiotAccount,
 	previous: TrackedPlayer | undefined
-): Promise<{ player: TrackedPlayer; posted: number }> {
+): Promise<{ player: TrackedPlayer; posted: number; rankChecked: boolean }> {
 	const player: TrackedPlayer = previous
 		? { ...previous, discordId: account.discordId }
 		: {
@@ -117,7 +122,20 @@ async function checkAccount(
 				updatedAt: new Date().toISOString(),
 			};
 
+	player.riotId = account.riotId;
+
+	if (settings.infoChannelId) {
+		const game = await getActiveGame(account.puuid);
+		const me = game?.participants.find((p) => p.puuid === account.puuid);
+		player.inGame = game && me ? { gameId: game.gameId, queueId: game.gameQueueConfigId, championId: me.championId, startedAt: game.gameStartTime || Date.now() } : null;
+		if (rankedGameEnded(previous?.inGame ?? null, player.inGame)) player.rankWatchUntil = rankWatchEnd(Date.now());
+		if (!isRankCheckDue(player, Date.now())) return { player, posted: 0, rankChecked: false };
+	} else {
+		player.inGame = null; // only checked while the infopanel is on
+	}
+
 	const entries = await getLeagueEntries(account.puuid);
+	const checkedAt = Date.now();
 	const changes: LpChange[] = [];
 	const nextEntries: Record<string, StoredEntry> = { ...player.entries };
 
@@ -144,19 +162,15 @@ async function checkAccount(
 	}
 	player.entriesLoaded = true;
 
-	if (settings.infoChannelId) {
-		const game = await getActiveGame(account.puuid);
-		const me = game?.participants.find((p) => p.puuid === account.puuid);
-		player.inGame = game && me ? { gameId: game.gameId, queueId: game.gameQueueConfigId, championId: me.championId, startedAt: game.gameStartTime || Date.now() } : null;
-	} else {
-		player.inGame = null; // only checked while the infopanel is on
-	}
+	// Opted out while this cycle runs: post and record nothing (the caller drops the player).
+	if (changes.length && (await isOptedOut(account.discordId))) return { player, posted: 0, rankChecked: true };
 
 	// League-v4 often shows the new LP a few minutes before match-v5 lists the
-	// game. Only accept a match that ended after the previous check and was not
+	// game. Only accept a match that ended after the last settled rank check (rankCheckedAt) and was not
 	// handled yet; otherwise keep the old entry so the next cycle retries.
-	const previousCheck = previous ? Date.parse(previous.updatedAt) : Date.now();
-	const pending = { ...(player.pendingAttempts ?? {}) };
+	const previousCheck = previous ? Date.parse(previous.rankCheckedAt ?? previous.updatedAt) : Date.now();
+	// Only what is still open: a leftover entry would force a rank check every cycle.
+	const pending = Object.fromEntries(Object.entries(player.pendingAttempts ?? {}).filter(([queueType]) => changes.some((c) => c.queueType === queueType)));
 	let posted = 0;
 	for (const change of changes) {
 		const queueId = QUEUES.find((q) => q.queueType === change.queueType)!.queueId;
@@ -218,10 +232,14 @@ async function checkAccount(
 	}
 	player.entries = nextEntries;
 	player.pendingAttempts = pending;
-
-	player.riotId = account.riotId;
-	player.updatedAt = new Date().toISOString();
-	return { player, posted };
+	player.rankDueAt = nextSafetyCheck(player, checkedAt);
+	if (!Object.keys(pending).length) {
+		if (changes.length) player.rankWatchUntil = null; // the change is in, stop watching
+		// Keep the old time while a finished game's LP is still missing, or its match would look too old later.
+		const watching = player.rankWatchUntil && checkedAt < Date.parse(player.rankWatchUntil);
+		if (!watching) player.rankCheckedAt = new Date(checkedAt).toISOString();
+	}
+	return { player, posted, rankChecked: true };
 }
 
 // ─── Infopanel ──────────────────────────────────────────────────────────────
@@ -383,6 +401,7 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 	let posted = 0;
 	let errors = 0;
 	let unresolved = 0;
+	let rankChecks = 0;
 	try {
 		const settings = await getTrackerSettings();
 		if (!settings.feedChannelId && !settings.infoChannelId && !settings.rankRolesEnabled) return;
@@ -407,27 +426,30 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 				.then((n) => n && console.log(`[tracker] deleted stored data of ${n} people gone for 30 days`))
 				.catch((e) => console.warn('[tracker] cleanup failed:', e));
 		}
-		const previous = new Map((await getTrackedPlayers()).map((p) => [p._id, p]));
-		const masteriesLoaded = await freshMasteryPuuids();
+		const [trackedBefore, masteriesLoaded, puuidMap] = await Promise.all([getTrackedPlayers(), freshMasteryPuuids(), loadPuuidMap()]);
+		const previous = new Map(trackedBefore.map((p) => [p._id, p]));
 
 		for (const linkedAccount of accounts) {
 			try {
-				// Re-check: an opt-out may land while this cycle runs.
-				if (await isOptedOut(linkedAccount.discordId)) continue;
 				// The website's PUUID only works with the website's key; use the tracker key's own.
-				const puuid = await trackerPuuid(linkedAccount);
-				await removeTrackedPlayersOfMemberExcept(linkedAccount.discordId, puuid);
+				const puuid = await trackerPuuid(linkedAccount, 'low', puuidMap);
+				if (trackedBefore.some((p) => p.discordId === linkedAccount.discordId && p._id !== puuid)) await removeTrackedPlayersOfMemberExcept(linkedAccount.discordId, puuid);
 				if (!puuid) {
 					unresolved++;
 					continue;
 				}
 				const account = { ...linkedAccount, puuid };
 				const result = await checkAccount(client, data, settings, account, previous.get(puuid));
-				if (await isOptedOut(linkedAccount.discordId)) continue;
-				result.player.displayName = members?.get(linkedAccount.discordId) ?? result.player.displayName;
-				await saveTrackedPlayer(result.player);
 				checked++;
 				posted += result.posted;
+				if (result.rankChecked) rankChecks++;
+				const displayName = members?.get(linkedAccount.discordId);
+				if (displayName) result.player.displayName = displayName;
+				if (!isDeepStrictEqual(result.player, previous.get(puuid))) {
+					// Re-check: an opt-out may land while this cycle runs, and saving would undo its cleanup.
+					if (await isOptedOut(linkedAccount.discordId)) continue;
+					await saveTrackedPlayer({ ...result.player, updatedAt: new Date().toISOString() });
+				}
 				// A failed refresh is retried next cycle and must not count as a tracking error.
 				if (!masteriesLoaded.has(puuid))
 					await refreshMasteries(puuid, account.discordId).catch((e) => console.warn(`[tracker] masteries of ${account.riotId}:`, e instanceof Error ? e.message : e));
@@ -448,14 +470,18 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 		console.error('[tracker] cycle failed:', error);
 	} finally {
 		running = false;
-		lastCycle = { startedAt, durationMs: Date.now() - startedAt, checked, posted, errors, unresolved };
+		lastCycle = { startedAt, durationMs: Date.now() - startedAt, checked, posted, errors, unresolved, rankChecks };
 		if (checked || unresolved)
-			console.log(`[tracker] cycle: ${checked} accounts, ${unresolved} Riot IDs not found, ${posted} posts, ${errors} errors, ${Math.round(lastCycle.durationMs / 1000)}s`);
+			console.log(
+				`[tracker] cycle: ${checked} accounts, ${rankChecks} rank checks, ${unresolved} Riot IDs not found, ${posted} posts, ${errors} errors, ${Math.round(lastCycle.durationMs / 1000)}s`
+			);
 	}
 }
 
 export function startTracker(client: Client): void {
 	if (timer) return;
+	// Only makes queries faster, so a failure must not stop the tracker.
+	void ensureTrackerIndexes().catch((e) => console.warn('[tracker] could not create indexes:', e instanceof Error ? e.message : e));
 	const loop = async () => {
 		const started = Date.now();
 		await runTrackerCycle(client);
