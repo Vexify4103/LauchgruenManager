@@ -24,6 +24,7 @@ import { getLiveChannels } from '../twitch.js';
 import { listVerifiedAccounts, type VerifiedRiotAccount } from '../verifiedAccounts.js';
 import { isOptedOut, listOptedOutIds, purgeTrackingData } from './optout.js';
 import { trackerPuuid } from './puuidMap.js';
+import { cleanupInactive } from './retention.js';
 import { feedHighlights, nextStreak } from './highlights.js';
 import { buildInfoPanelEmbeds, buildLpFeedEmbed, feedButtons, packEmbedsIntoMessages, type PanelGroup, type PanelMember } from './embeds.js';
 import { getMatchCached, isRemake, participantOf } from './matches.js';
@@ -42,6 +43,7 @@ import {
 } from './store.js';
 
 const INFO_PANEL_EVERY_MIN = 10;
+const CLEANUP_EVERY_MS = 60 * 60 * 1000;
 
 const QUEUES: { queueType: string; queueId: number }[] = [
 	{ queueType: 'RANKED_SOLO_5x5', queueId: QUEUE_SOLO },
@@ -68,6 +70,7 @@ const MAX_MATCH_WAIT_CYCLES = 5;
 
 let timer: NodeJS.Timeout | null = null;
 let running = false;
+let lastCleanupAt = 0;
 let lastCycle: { startedAt: number; durationMs: number; checked: number; posted: number; errors: number; unresolved: number } | null = null;
 let authErrorLogged = false;
 
@@ -395,6 +398,13 @@ export async function runTrackerCycle(client: Client): Promise<void> {
 		const accounts = members ? candidates.filter((a) => members.has(a.discordId)) : candidates;
 		await removeTrackedPlayersNotIn(accounts.map((a) => a.discordId));
 		await purgeTrackingData([...optedOut]); // also catches opt-outs made on the website
+		// Hourly is enough. Skipped when the member list could not be read: nobody may look gone by mistake.
+		if (members && Date.now() - lastCleanupAt > CLEANUP_EVERY_MS) {
+			lastCleanupAt = Date.now();
+			await cleanupInactive(accounts.map((a) => a.discordId))
+				.then((n) => n && console.log(`[tracker] deleted stored data of ${n} people gone for 30 days`))
+				.catch((e) => console.warn('[tracker] cleanup failed:', e));
+		}
 		const previous = new Map((await getTrackedPlayers()).map((p) => [p._id, p]));
 
 		for (const linkedAccount of accounts) {
